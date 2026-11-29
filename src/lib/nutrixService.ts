@@ -87,8 +87,6 @@ export async function logAnalyticsEvent(params: {
           window.fbq('track', 'CompleteRegistration', { content_name: 'NUTRIX' });
         } else if (params.eventName === 'checkout_started') {
           window.fbq('track', 'InitiateCheckout', { currency: 'BRL', value });
-        } else if (params.eventName === 'payment_approved') {
-          window.fbq('track', 'Purchase', { currency: 'BRL', value });
         }
         window.fbq('trackCustom', params.eventName, { plan: params.plan });
       }

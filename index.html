@@ -8,28 +8,38 @@
       name="description"
       content="Descubra o que preparar com os ingredientes que você já tem, acompanhe informações nutricionais detalhadas, economize nas compras e organize sua semana com o NUTRIX."
     />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="NUTRIX" />
     <meta property="og:locale" content="pt_BR" />
+    <meta property="og:url" content="https://nutrix-dusky.vercel.app/" />
     <meta property="og:title" content="NUTRIX — Sua alimentação, mais inteligente" />
     <meta
       property="og:description"
       content="Transforme os alimentos que já tem em casa em refeições equilibradas, calcule custos reais, evite desperdício e organize toda a sua semana."
     />
+    <meta property="og:image" content="https://nutrix-dusky.vercel.app/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="NUTRIX — Sua alimentação, mais inteligente" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="NUTRIX — Sua alimentação, mais inteligente" />
     <meta
       name="twitter:description"
       content="Descubra o que preparar com o que você já tem em casa, acompanhe calorias e macros reais e economize no supermercado."
     />
+    <meta name="twitter:image" content="https://nutrix-dusky.vercel.app/og-image.jpg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preconnect" href="https://i.postimg.cc" crossorigin />
     <link
       rel="preload"
       as="image"
-      href="https://i.postimg.cc/7hYYRmMH/Diseno-sin-titulo-2026-11-25T085727-460-(1).png"
-      referrerpolicy="no-referrer"
+      type="image/webp"
+      href="/src/assets/images/nutrix-hero-800.webp"
+      imagesrcset="/src/assets/images/nutrix-hero-800.webp 800w, /src/assets/images/nutrix-hero-1600.webp 1600w"
+      imagesizes="(max-width: 768px) 100vw, 768px"
       fetchpriority="high"
     />
     <link
@@ -69,38 +79,23 @@
         ]
       }
     </script>
-    <!-- Meta Pixel Code (synchronous queue + deferred script load for optimal LCP/FCP) -->
+    <!-- Meta Pixel Code -->
     <script>
-      !(function (f, b, e, v) {
+      !(function (f, b, e, v, n, t, s) {
         if (f.fbq) return;
-        var n = (f.fbq = function () {
+        n = f.fbq = function () {
           n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments);
-        });
+        };
         if (!f._fbq) f._fbq = n;
         n.push = n;
         n.loaded = !0;
         n.version = '2.0';
         n.queue = [];
-        var loaded = false;
-        function loadPixelScript() {
-          if (loaded) return;
-          loaded = true;
-          var t = b.createElement(e);
-          t.async = !0;
-          t.src = v;
-          var s = b.getElementsByTagName(e)[0];
-          s.parentNode.insertBefore(t, s);
-        }
-        ['pointerdown', 'scroll', 'keydown', 'touchstart', 'mousemove'].forEach(function (ev) {
-          f.addEventListener(ev, loadPixelScript, { once: true, passive: true });
-        });
-        f.addEventListener(
-          'load',
-          function () {
-            setTimeout(loadPixelScript, 5500);
-          },
-          { once: true },
-        );
+        t = b.createElement(e);
+        t.async = !0;
+        t.src = v;
+        s = b.getElementsByTagName(e)[0];
+        s.parentNode.insertBefore(t, s);
       })(window, document, 'script', 'https://connect.facebook.net/en_US/fbevents.js');
       fbq('init', '947666007689931');
       fbq('track', 'PageView');
@@ -137,11 +132,12 @@
             </h1>
             <div class="mt-7 w-full max-w-3xl overflow-hidden rounded-2xl border border-[#DCE4DF] bg-white">
               <img
-                src="https://i.postimg.cc/7hYYRmMH/Diseno-sin-titulo-2026-11-25T085727-460-(1).png"
-                alt="Prévia do NUTRIX organizando sua alimentação, receitas e economia doméstica"
-                width="768"
-                height="512"
-                referrerpolicy="no-referrer"
+                src="/src/assets/images/nutrix-hero-1600.webp"
+                srcset="/src/assets/images/nutrix-hero-800.webp 800w, /src/assets/images/nutrix-hero-1600.webp 1600w"
+                sizes="(max-width: 768px) 100vw, 768px"
+                alt="NUTRIX — Sua alimentação, mais inteligente"
+                width="1600"
+                height="900"
                 loading="eager"
                 fetchpriority="high"
                 decoding="sync"

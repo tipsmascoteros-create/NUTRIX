@@ -33,10 +33,18 @@ export function buildHotmartCheckoutUrl(
 export function trackPlanCheckoutClick(plan: CheckoutPlan): void {
   if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
     window.fbq('track', 'InitiateCheckout', {
-      content_name: plan === 'basic' ? 'NUTRIX Plano Básico' : 'NUTRIX Plano Premium',
-      content_category: 'subscription',
       currency: 'BRL',
       value: PLAN_PRICES_BRL[plan],
+      content_name: plan === 'basic' ? 'NUTRIX Básico' : 'NUTRIX Premium',
     });
+  }
+}
+
+/**
+ * Fires standard Meta Pixel Lead event when clicking free trial / signup CTAs.
+ */
+export function trackFreeTrialLead(): void {
+  if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+    window.fbq('track', 'Lead');
   }
 }

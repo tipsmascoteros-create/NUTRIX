@@ -303,9 +303,11 @@ export function UpgradeModal({
                       <span>Assinar Básico · R$ {basicPriceBrl}/mês</span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-75" />
                     </a>
-                    <p className="text-[11px] text-[#455750] text-center leading-snug">
-                      Garantia incondicional de 7 dias — se não gostar, devolvemos seu dinheiro
-                    </p>
+                    {!isFreeLimit && (
+                      <p className="text-[11px] text-[#455750] text-center leading-snug">
+                        🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -345,12 +347,20 @@ export function UpgradeModal({
                       <span>Assinar Premium · R$ {priceBrl}/mês</span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                     </a>
-                    <p className="text-[11px] text-white/80 text-center leading-snug">
-                      Garantia incondicional de 7 dias — se não gostar, devolvemos seu dinheiro
-                    </p>
+                    {!isFreeLimit && (
+                      <p className="text-[11px] text-white/80 text-center leading-snug">
+                        🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
+
+              {isFreeLimit && (
+                <p className="text-xs text-[#173D32] font-medium text-center leading-snug">
+                  🛡️ Garantia Geladeira Inteligente: 7 dias para testar sem risco
+                </p>
+              )}
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-[#E5ECE8] text-xs text-[#52635B]">
                 <div className="flex items-center gap-2">

@@ -1,6 +1,9 @@
 import { lazy, Suspense, useState } from 'react';
+import heroImg800 from '../assets/images/nutrix-hero-800.webp';
+import heroImg1600 from '../assets/images/nutrix-hero-1600.webp';
 import {
   HOTMART_CHECKOUT_URLS,
+  trackFreeTrialLead,
   trackPlanCheckoutClick,
 } from '../lib/checkoutLinks.ts';
 import { FoodImage } from './FoodImage.tsx';
@@ -58,6 +61,24 @@ function ChevronDownIcon({ className }: { className?: string }) {
       className={className}
     >
       <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+function ShieldCheckIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+      <path d="m9 12 2 2 4-4" />
     </svg>
   );
 }
@@ -141,6 +162,10 @@ const FAQS = [
     a: 'Sim! Você pode criar sua conta grátis agora mesmo, sem cartão de crédito, cadastrar até 10 ingredientes que tem em casa e gerar 3 receitas personalizadas com o Chef NUTRIX antes de decidir assinar um plano.',
   },
   {
+    q: 'E se eu não gostar?',
+    a: 'Você tem a Garantia Geladeira Inteligente: 7 dias para usar o NUTRIX. Se não conseguir preparar pelo menos 3 refeições com o que já tinha em casa, ou simplesmente não gostar, é só solicitar o reembolso pela Hotmart e devolvemos 100% do valor. Sem perguntas.',
+  },
+  {
     q: 'O que é o NUTRIX?',
     a: 'O NUTRIX é uma plataforma de organização alimentar que ajuda você a descobrir receitas com os ingredientes que tem em casa, controlar sua despensa, acompanhar informações nutricionais, planejar refeições e organizar seus gastos com alimentação.',
   },
@@ -162,7 +187,7 @@ const FAQS = [
   },
   {
     q: 'Posso cancelar minha assinatura?',
-    a: 'Sim. Você pode solicitar o cancelamento conforme as condições apresentadas no momento da contratação, sem precisar manter a assinatura indefinidamente.',
+    a: 'Sim. Você pode cancelar sua assinatura a qualquer momento pela Hotmart, sem fidelidade. Além disso, você conta com a Garantia Geladeira Inteligente de 7 dias: se não conseguir preparar pelo menos 3 refeições com o que já tinha em casa, ou simplesmente não gostar, devolvemos 100% do valor sem perguntas.',
   },
   {
     q: 'As informações nutricionais são precisas?',
@@ -184,6 +209,11 @@ export function LandingPage({
   onOpenLegal,
 }: LandingPageProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  const handleStartFreeTrial = () => {
+    trackFreeTrialLead();
+    onStartBasic();
+  };
 
   return (
     <div className="min-h-screen bg-[#F5F7F5] text-[#111B17]">
@@ -222,7 +252,7 @@ export function LandingPage({
             </button>
             <button
               type="button"
-              onClick={onStartBasic}
+              onClick={handleStartFreeTrial}
               className="px-3 sm:px-4 py-2 rounded-xl bg-[#C3F28B] text-[#0F2B23] text-[11px] sm:text-xs font-bold hover:bg-[#B1E872] transition-colors whitespace-nowrap shrink-0"
             >
               TESTAR GRÁTIS — 3 receitas, sem cartão
@@ -239,11 +269,12 @@ export function LandingPage({
           </h1>
           <div className="mt-7 w-full max-w-3xl overflow-hidden rounded-2xl border border-[#DCE4DF] bg-white">
             <img
-              src="https://i.postimg.cc/7hYYRmMH/Diseno-sin-titulo-2026-11-25T085727-460-(1).png"
-              alt="Prévia do NUTRIX organizando sua alimentação, receitas e economia doméstica"
-              width={768}
-              height={512}
-              referrerPolicy="no-referrer"
+              src={heroImg1600}
+              srcSet={`${heroImg800} 800w, ${heroImg1600} 1600w`}
+              sizes="(max-width: 768px) 100vw, 768px"
+              alt="NUTRIX — Sua alimentação, mais inteligente"
+              width={1600}
+              height={900}
               loading="eager"
               fetchPriority="high"
               decoding="sync"
@@ -259,14 +290,14 @@ export function LandingPage({
           <div className="mt-8 flex flex-col items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={onStartBasic}
+              onClick={handleStartFreeTrial}
               className="px-6 py-3.5 rounded-xl bg-[#173D32] text-white font-bold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm"
             >
               <span>TESTAR GRÁTIS — 3 receitas, sem cartão</span>
               <ArrowRightIcon className="w-4 h-4 text-[#C3F28B] shrink-0" />
             </button>
             <span className="text-xs sm:text-sm font-medium text-[#52635B]">
-              Sem cartão de crédito · Leva 30 segundos
+              Sem cartão de crédito · Gostou? Assine com garantia de 7 dias
             </span>
           </div>
         </div>
@@ -436,7 +467,7 @@ export function LandingPage({
             </div>
             <button
               type="button"
-              onClick={onStartBasic}
+              onClick={handleStartFreeTrial}
               className="px-5 py-2.5 rounded-xl border border-[#173D32] bg-white text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors whitespace-nowrap shrink-0"
             >
               Criar conta grátis
@@ -488,12 +519,8 @@ export function LandingPage({
                 >
                   ASSINAR NUTRIX BÁSICO
                 </a>
-                <div className="rounded-xl bg-white/80 border border-[#C5D5CC] px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#1D2E27]">
-                  <CheckIcon className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="font-semibold">Garantia incondicional de 7 dias</strong> — se
-                    não gostar, devolvemos seu dinheiro
-                  </span>
+                <div className="rounded-xl bg-white/80 border border-[#C5D5CC] px-3.5 py-2.5 text-xs text-[#1D2E27] leading-snug text-center sm:text-left">
+                  🛡️ <strong className="font-semibold">Garantia Geladeira Inteligente de 7 dias</strong> · 100% do seu dinheiro de volta
                 </div>
               </div>
             </div>
@@ -502,7 +529,7 @@ export function LandingPage({
             <div className="border-2 border-[#173D32] rounded-2xl p-7 sm:p-9 bg-[#173D32] text-white flex flex-col justify-between">
               <div>
                 <p className="text-xs font-medium text-[#C3F28B]">
-                  Mais escolhido · Experiência completa sem limites
+                  Recomendado · Experiência completa sem limites
                 </p>
                 <h3 className="font-display text-2xl font-bold mt-1">NUTRIX PREMIUM</h3>
                 <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -541,16 +568,35 @@ export function LandingPage({
                 >
                   QUERO MEU NUTRIX PREMIUM
                 </a>
-                <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 flex items-start gap-2 text-xs text-white/90">
-                  <CheckIcon className="w-4 h-4 text-[#C3F28B] shrink-0 mt-0.5" />
-                  <span>
-                    <strong className="font-semibold text-[#C3F28B]">
-                      Garantia incondicional de 7 dias
-                    </strong>{' '}
-                    — se não gostar, devolvemos seu dinheiro
-                  </span>
+                <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 text-xs text-white/90 leading-snug text-center sm:text-left">
+                  🛡️{' '}
+                  <strong className="font-semibold text-[#C3F28B]">
+                    Garantia Geladeira Inteligente de 7 dias
+                  </strong>{' '}
+                  · 100% do seu dinheiro de volta
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SEÇÃO 7B — GARANTIA GELADEIRA INTELIGENTE */}
+      <section className="max-w-5xl mx-auto px-5 sm:px-8 pt-12 sm:pt-14 pb-2">
+        <div className="rounded-2xl sm:rounded-3xl bg-[#E7EFEA] border-2 border-[#173D32] p-6 sm:p-8 lg:p-10 shadow-xs">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6">
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#173D32] text-[#C3F28B] flex items-center justify-center shrink-0">
+              <ShieldCheckIcon className="w-7 h-7 sm:w-8 sm:h-8" />
+            </div>
+            <div className="space-y-2">
+              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#111B17] leading-snug">
+                🛡️ Garantia Geladeira Inteligente — 7 dias
+              </h2>
+              <p className="text-sm sm:text-base text-[#1D2E27] leading-relaxed">
+                Use o NUTRIX por 7 dias. Se você não conseguir preparar pelo menos 3 refeições com
+                o que já tinha em casa, ou simplesmente não gostar, devolvemos 100% do seu
+                dinheiro. Sem perguntas, sem burocracia — é só um clique na Hotmart.
+              </p>
             </div>
           </div>
         </div>
@@ -624,26 +670,42 @@ export function LandingPage({
             ))}
           </div>
 
-          <div className="mt-8 pt-7 border-t border-white/15 flex flex-col sm:flex-row items-center justify-center gap-3.5">
-            <a
-              href={HOTMART_CHECKOUT_URLS.basic}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackPlanCheckoutClick('basic')}
-              className="px-6 py-3.5 rounded-xl border border-white/30 text-white font-semibold text-sm sm:text-base hover:bg-white/10 transition-colors whitespace-nowrap"
-            >
-              Assinar Básico · R$&nbsp;19,00/mês
-            </a>
-            <a
-              href={HOTMART_CHECKOUT_URLS.premium}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackPlanCheckoutClick('premium')}
-              className="px-7 py-3.5 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm sm:text-base hover:bg-[#B1E872] transition-colors inline-flex items-center gap-2.5 whitespace-nowrap"
-            >
-              <span>QUERO MEU NUTRIX PREMIUM</span>
-              <ArrowRightIcon className="w-4 h-4" />
-            </a>
+          <div className="mt-8 pt-7 border-t border-white/15 flex flex-col items-center gap-4">
+            <div className="flex flex-col items-center gap-1.5 w-full sm:w-auto">
+              <button
+                type="button"
+                onClick={handleStartFreeTrial}
+                className="w-full sm:w-auto px-7 py-4 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm sm:text-base hover:bg-[#B1E872] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm text-center"
+              >
+                <span>TESTAR GRÁTIS — 3 receitas, sem cartão</span>
+                <ArrowRightIcon className="w-4 h-4 shrink-0" />
+              </button>
+              <span className="text-xs text-white/75 text-center">
+                Sem cartão de crédito · Gostou? Assine com garantia de 7 dias
+              </span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full sm:w-auto">
+              <a
+                href={HOTMART_CHECKOUT_URLS.basic}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackPlanCheckoutClick('basic')}
+                className="w-full sm:w-auto px-6 py-3 rounded-xl border border-white/30 text-white font-semibold text-sm hover:bg-white/10 transition-colors text-center whitespace-nowrap"
+              >
+                Assinar Básico · R$&nbsp;19,00/mês
+              </a>
+              <a
+                href={HOTMART_CHECKOUT_URLS.premium}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => trackPlanCheckoutClick('premium')}
+                className="w-full sm:w-auto px-6 py-3 rounded-xl border border-[#C3F28B]/75 text-[#C3F28B] font-bold text-sm hover:bg-[#C3F28B]/15 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <span>QUERO MEU NUTRIX PREMIUM</span>
+                <ArrowRightIcon className="w-4 h-4 shrink-0" />
+              </a>
+            </div>
           </div>
         </div>
       </section>

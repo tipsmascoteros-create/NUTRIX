@@ -61,7 +61,7 @@ service cloud.firestore {
       ]) && data.keys().hasOnly([
         'uid', 'email', 'displayName', 'plan', 'role',
         'subscriptionStatus', 'subscriptionProvider', 'subscriptionRenewsAt',
-        'age', 'heightCm', 'weightKg', 'goal', 'activityLevel', 'mealsPerDay',
+        'age', 'sex', 'heightCm', 'weightKg', 'goal', 'activityLevel', 'mealsPerDay',
         'weeklyBudgetBrl', 'monthlyBudgetBrl',
         'restrictions', 'allergies', 'dislikes', 'favoriteIngredients',
         'onboardingCompleted', 'lgpdConsentAt', 'analyticsConsent',
@@ -76,6 +76,7 @@ service cloud.firestore {
       data.subscriptionProvider in ['none', 'stripe', 'mercadopago', 'hotmart'] &&
       data.subscriptionRenewsAt is string && data.subscriptionRenewsAt.size() <= 40 &&
       data.age is number && data.age >= 0 && data.age <= 120 &&
+      (!('sex' in data) || data.sex in ['female', 'male', 'unspecified']) &&
       data.heightCm is number && data.heightCm >= 0 && data.heightCm <= 260 &&
       data.weightKg is number && data.weightKg >= 0 && data.weightKg <= 400 &&
       data.goal is string && data.goal.size() <= 80 &&
@@ -166,11 +167,12 @@ service cloud.firestore {
       return data.keys().hasAll([
         'userId', 'weekKey', 'servings', 'days', 'totalEstimatedCostBrl', 'createdAt', 'updatedAt'
       ]) && data.keys().hasOnly([
-        'userId', 'weekKey', 'servings', 'days', 'totalEstimatedCostBrl', 'createdAt', 'updatedAt'
+        'userId', 'weekKey', 'servings', 'dailyCalorieTarget', 'days', 'totalEstimatedCostBrl', 'createdAt', 'updatedAt'
       ]) &&
       data.userId is string && data.userId == userId &&
       data.weekKey is string && data.weekKey.size() >= 4 && data.weekKey.size() <= 20 &&
       data.servings is number && data.servings >= 1 && data.servings <= 12 &&
+      (!('dailyCalorieTarget' in data) || (data.dailyCalorieTarget is number && data.dailyCalorieTarget >= 1200 && data.dailyCalorieTarget <= 5000)) &&
       data.days is list && data.days.size() <= 7 && (data.days.size() == 0 || data.days[0] is map) &&
       data.totalEstimatedCostBrl is number && data.totalEstimatedCostBrl >= 0 && data.totalEstimatedCostBrl <= 50000 &&
       data.createdAt is timestamp &&
@@ -328,7 +330,7 @@ service cloud.firestore {
             isOwner(userId) && (
               // Action: Update Profile, Nutrition Preferences & LGPD Consent
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'age', 'heightCm', 'weightKg', 'goal', 'activityLevel',
+                'displayName', 'age', 'sex', 'heightCm', 'weightKg', 'goal', 'activityLevel',
                 'mealsPerDay', 'weeklyBudgetBrl', 'monthlyBudgetBrl', 'restrictions',
                 'allergies', 'dislikes', 'favoriteIngredients', 'onboardingCompleted',
                 'lgpdConsentAt', 'analyticsConsent', 'updatedAt'
@@ -437,7 +439,7 @@ service cloud.firestore {
             isAdmin() || (
               isOwner(userId) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'servings', 'days', 'totalEstimatedCostBrl', 'updatedAt'
+                'servings', 'dailyCalorieTarget', 'days', 'totalEstimatedCostBrl', 'updatedAt'
               ]) && userExists(userId)
             )
           );

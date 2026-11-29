@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { deleteUser } from 'firebase/auth';
 import {
   CreditCard,
@@ -9,13 +9,20 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { calculateDailyCalorieTarget } from '../data/tacoDatabase.ts';
 import { auth, logoutUser } from '../lib/firebase.ts';
 import {
   deleteAllUserDataLgpd,
   exportUserDataLgpd,
   updateUserProfileFields,
 } from '../lib/nutrixService.ts';
-import { FREE_PLAN_MAX_RECIPES, NUTRITION_GOALS, type UserProfile } from '../types/nutrix.ts';
+import {
+  ACTIVITY_LEVELS,
+  FREE_PLAN_MAX_RECIPES,
+  NUTRITION_GOALS,
+  type BiologicalSex,
+  type UserProfile,
+} from '../types/nutrix.ts';
 import type { LegalTab } from './LegalModal.tsx';
 
 interface ProfileAccountModuleProps {
@@ -37,6 +44,8 @@ export function ProfileAccountModule({
 }: ProfileAccountModuleProps) {
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [goal, setGoal] = useState(profile.goal);
+  const [sex, setSex] = useState<BiologicalSex>(profile.sex || 'unspecified');
+  const [activityLevel, setActivityLevel] = useState(profile.activityLevel || 'Moderado');
   const [age, setAge] = useState(String(profile.age || ''));
   const [heightCm, setHeightCm] = useState(String(profile.heightCm || ''));
   const [weightKg, setWeightKg] = useState(String(profile.weightKg || ''));
@@ -51,6 +60,19 @@ export function ProfileAccountModule({
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const caloriePreview = useMemo(
+    () =>
+      calculateDailyCalorieTarget({
+        sex,
+        age: Number(age) || 0,
+        heightCm: Number(heightCm) || 0,
+        weightKg: Number(weightKg) || 0,
+        activityLevel,
+        goal,
+      }),
+    [sex, age, heightCm, weightKg, activityLevel, goal],
+  );
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +89,8 @@ export function ProfileAccountModule({
       await updateUserProfileFields(profile.uid, {
         displayName: displayName.trim() || profile.displayName,
         goal,
+        sex,
+        activityLevel,
         age: Number(age) || 0,
         heightCm: Number(heightCm) || 0,
         weightKg: Number(weightKg) || 0,
@@ -275,6 +299,39 @@ export function ProfileAccountModule({
           </div>
         </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-[#32433C] mb-1">
+              Sexo biológico (para cálculo da meta calórica)
+            </label>
+            <select
+              value={sex}
+              onChange={(e) => setSex(e.target.value as BiologicalSex)}
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] bg-white"
+            >
+              <option value="unspecified">Não informado (usa padrão 2.000 kcal)</option>
+              <option value="female">Feminino</option>
+              <option value="male">Masculino</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-[#32433C] mb-1">
+              Nível de atividade física
+            </label>
+            <select
+              value={activityLevel}
+              onChange={(e) => setActivityLevel(e.target.value)}
+              className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] bg-white"
+            >
+              {ACTIVITY_LEVELS.map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div>
             <label className="block text-xs font-medium text-[#32433C] mb-1">Idade</label>
@@ -314,6 +371,18 @@ export function ProfileAccountModule({
               className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-xl border border-[#DCE4DF]"
             />
           </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-[#F5F7F5] border border-[#DCE4DF] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-[#32433C]">
+            Meta calórica diária estimada por pessoa{' '}
+            {caloriePreview.isDefault
+              ? '(padrão — preencha sexo, idade, peso e altura para personalizar)'
+              : '(equação Mifflin-St Jeor)'}
+          </span>
+          <span className="font-mono font-semibold tabular-nums text-[#173D32]">
+            {caloriePreview.targetKcal} kcal/dia
+          </span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

@@ -1,5 +1,6 @@
 export type PlanType = 'free' | 'basic' | 'premium';
 export type UserRole = 'user' | 'admin';
+export type BiologicalSex = 'female' | 'male' | 'unspecified';
 export type SubscriptionStatus = 'none' | 'active' | 'past_due' | 'canceled';
 export type SubscriptionProvider = 'none' | 'stripe' | 'mercadopago' | 'hotmart';
 export type EntitlementStatus = 'active' | 'canceled' | 'refunded';
@@ -80,6 +81,7 @@ export interface UserProfile {
   subscriptionProvider: SubscriptionProvider;
   subscriptionRenewsAt: string;
   age: number;
+  sex?: BiologicalSex;
   heightCm: number;
   weightKg: number;
   goal: string;
@@ -177,6 +179,11 @@ export interface SavedRecipe {
   updatedAt?: unknown;
 }
 
+export interface MealSlotIngredientDetail {
+  name: string;
+  gramsPerPerson: number;
+}
+
 export interface MealSlot {
   title: string;
   recipeId: string;
@@ -187,6 +194,7 @@ export interface MealSlot {
   estimatedCostBrl: number;
   prepTimeMin: number;
   ingredientsList?: string[];
+  ingredientsDetail?: MealSlotIngredientDetail[];
 }
 
 export interface MealPlanDay {
@@ -203,6 +211,7 @@ export interface WeeklyMealPlan {
   userId: string;
   weekKey: string;
   servings: number;
+  dailyCalorieTarget?: number;
   days: MealPlanDay[];
   totalEstimatedCostBrl: number;
   createdAt?: unknown;
@@ -339,6 +348,14 @@ export const MEAL_TYPE_LABELS: Record<MealType, string> = {
   lanche: 'Lanche',
   jantar: 'Jantar',
 };
+
+export const ACTIVITY_LEVELS = [
+  'Sedentário',
+  'Leve',
+  'Moderado',
+  'Ativo',
+  'Muito ativo',
+] as const;
 
 export const NUTRITION_GOALS = [
   'Comer de maneira mais equilibrada',

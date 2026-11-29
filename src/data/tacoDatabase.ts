@@ -1,4 +1,10 @@
-import type { MeasureUnit, NutritionBreakdown, PantryCategory, RecipeIngredient } from '../types/nutrix.js';
+import type {
+  MeasureUnit,
+  NutritionBreakdown,
+  PantryCategory,
+  RecipeIngredient,
+  UserProfile,
+} from '../types/nutrix.js';
 
 export interface TacoFoodEntry {
   key: string;
@@ -3183,3 +3189,112 @@ export function calculateRecipeNutrition(
 
   return { perServing, matchedCount, totalCount: ingredients.length };
 }
+
+export const MEAL_CALORIE_DISTRIBUTION = {
+  breakfast: 0.25, // ~25%
+  lunch: 0.35, // ~35%
+  snack: 0.13, // ~10-15%
+  dinner: 0.27, // ~25-30%
+} as const;
+
+export interface DailyCalorieTargetResult {
+  targetKcal: number;
+  minDayKcal: number;
+  maxDayKcal: number;
+  isDefault: boolean;
+  bmrKcal: number | null;
+  mealTargets: {
+    breakfast: number;
+    lunch: number;
+    snack: number;
+    dinner: number;
+  };
+}
+
+/**
+ * Calculates daily calorie target per person using the Mifflin-St Jeor equation
+ * from profile (sex, age, weightKg, heightCm, activityLevel, goal).
+ * Falls back to 2000 kcal/day whenever anthropometric data is incomplete.
+ */
+export function calculateDailyCalorieTarget(
+  profile?: Partial<UserProfile> | null,
+): DailyCalorieTargetResult {
+  const DEFAULT_KCAL = 2000;
+  const sex = profile?.sex;
+  const age = Number(profile?.age) || 0;
+  const weightKg = Number(profile?.weightKg) || 0;
+  const heightCm = Number(profile?.heightCm) || 0;
+
+  const isComplete =
+    (sex === 'male' || sex === 'female') &&
+    age >= 14 &&
+    age <= 100 &&
+    weightKg >= 30 &&
+    weightKg <= 250 &&
+    heightCm >= 120 &&
+    heightCm <= 230;
+
+  let targetKcal = DEFAULT_KCAL;
+  let bmrKcal: number | null = null;
+  let isDefault = true;
+
+  if (isComplete) {
+    isDefault = false;
+    const sexOffset = sex === 'male' ? 5 : -161;
+    const rawBmr = 10 * weightKg + 6.25 * heightCm - 5 * age + sexOffset;
+    bmrKcal = Math.round(rawBmr);
+
+    const normActivity = normalizeText(profile?.activityLevel || 'moderado');
+    let activityFactor = 1.55;
+    if (normActivity.includes('muito ativo')) {
+      activityFactor = 1.9;
+    } else if (normActivity.includes('sedentar')) {
+      activityFactor = 1.2;
+    } else if (normActivity.includes('leve')) {
+      activityFactor = 1.375;
+    } else if (normActivity.includes('ativo')) {
+      activityFactor = 1.725;
+    } else if (normActivity.includes('moderad')) {
+      activityFactor = 1.55;
+    }
+
+    const tdee = rawBmr * activityFactor;
+    const normGoal = normalizeText(profile?.goal || '');
+    let adjusted = tdee;
+    if (
+      normGoal.includes('controlar a ingestao calorica') ||
+      normGoal.includes('emagrec') ||
+      normGoal.includes('perder peso') ||
+      normGoal.includes('deficit')
+    ) {
+      adjusted = Math.max(1400, tdee * 0.85);
+    } else if (
+      normGoal.includes('aumentar o consumo de proteinas') ||
+      normGoal.includes('ganhar massa') ||
+      normGoal.includes('hipertrofia')
+    ) {
+      adjusted = tdee * 1.08;
+    }
+
+    targetKcal = Math.max(1400, Math.min(3500, Math.round(adjusted / 10) * 10));
+  }
+
+  const breakfast = Math.round(targetKcal * MEAL_CALORIE_DISTRIBUTION.breakfast);
+  const lunch = Math.round(targetKcal * MEAL_CALORIE_DISTRIBUTION.lunch);
+  const snack = Math.round(targetKcal * MEAL_CALORIE_DISTRIBUTION.snack);
+  const dinner = Math.max(300, targetKcal - breakfast - lunch - snack);
+
+  // Enforce safe daily bounds: never < 1200 kcal (and close to target), never > target + 15%
+  const minDayKcal = Math.max(1200, Math.round(targetKcal * 0.88));
+  const maxDayKcal = Math.round(targetKcal * 1.15);
+
+  return {
+    targetKcal,
+    minDayKcal,
+    maxDayKcal,
+    isDefault,
+    bmrKcal,
+    mealTargets: { breakfast, lunch, snack, dinner },
+  };
+}
+

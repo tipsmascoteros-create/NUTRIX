@@ -170,6 +170,7 @@ export async function updateUserProfileFields(
       UserProfile,
       | 'displayName'
       | 'age'
+      | 'sex'
       | 'heightCm'
       | 'weightKg'
       | 'goal'
@@ -191,6 +192,12 @@ export async function updateUserProfileFields(
   const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
   if (updates.displayName !== undefined) clean.displayName = String(updates.displayName).slice(0, 120);
   if (updates.age !== undefined) clean.age = Math.max(0, Math.min(120, Number(updates.age) || 0));
+  if (
+    updates.sex !== undefined &&
+    (updates.sex === 'female' || updates.sex === 'male' || updates.sex === 'unspecified')
+  ) {
+    clean.sex = updates.sex;
+  }
   if (updates.heightCm !== undefined) clean.heightCm = Math.max(0, Math.min(260, Number(updates.heightCm) || 0));
   if (updates.weightKg !== undefined) clean.weightKg = Math.max(0, Math.min(400, Number(updates.weightKg) || 0));
   if (updates.goal !== undefined) clean.goal = String(updates.goal).slice(0, 80);
@@ -582,10 +589,16 @@ export async function saveWeeklyMealPlan(
   servings: number,
   days: MealPlanDay[],
   totalEstimatedCostBrl: number,
+  dailyCalorieTarget?: number,
 ) {
   const safeWeekId = weekKey.replace(/[^a-zA-Z0-9_-]/g, '_');
   const path = `users/${uid}/mealPlans/${safeWeekId}`;
   const ref = doc(db, 'users', uid, 'mealPlans', safeWeekId);
+  const clampedTarget =
+    typeof dailyCalorieTarget === 'number' && Number.isFinite(dailyCalorieTarget)
+      ? Math.max(1200, Math.min(5000, Math.round(dailyCalorieTarget)))
+      : undefined;
+
   try {
     const existing = await getDoc(ref);
     if (existing.exists()) {
@@ -593,6 +606,7 @@ export async function saveWeeklyMealPlan(
         servings: Math.max(1, Math.min(12, servings)),
         days: days.slice(0, 7),
         totalEstimatedCostBrl: Math.max(0, Number(totalEstimatedCostBrl) || 0),
+        ...(clampedTarget !== undefined ? { dailyCalorieTarget: clampedTarget } : {}),
         updatedAt: serverTimestamp(),
       });
     } else {
@@ -602,6 +616,7 @@ export async function saveWeeklyMealPlan(
         servings: Math.max(1, Math.min(12, servings)),
         days: days.slice(0, 7),
         totalEstimatedCostBrl: Math.max(0, Number(totalEstimatedCostBrl) || 0),
+        ...(clampedTarget !== undefined ? { dailyCalorieTarget: clampedTarget } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

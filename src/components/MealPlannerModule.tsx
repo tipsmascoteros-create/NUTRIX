@@ -9,7 +9,12 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { findTacoFood, isBasicPantryStaple } from '../data/tacoDatabase.ts';
+import {
+  calculateDailyCalorieTarget,
+  estimateIngredientGrams,
+  findTacoFood,
+  isBasicPantryStaple,
+} from '../data/tacoDatabase.ts';
 import { apiFetch } from '../lib/apiClient.ts';
 import { formatBrl, getCurrentIsoWeekKey } from '../lib/formatters.ts';
 import {
@@ -93,6 +98,8 @@ export function MealPlannerModule({
   const [shopPrice, setShopPrice] = useState('');
 
   const days = mealPlan?.days && mealPlan.days.length > 0 ? mealPlan.days : DEFAULT_DAYS;
+  const computedTarget = useMemo(() => calculateDailyCalorieTarget(profile), [profile]);
+  const activeDailyTarget = mealPlan?.dailyCalorieTarget || computedTarget.targetKcal;
 
   const handleGenerateWeeklyPlan = async () => {
     setError('');
@@ -118,18 +125,19 @@ export function MealPlannerModule({
 
     setGenerating(true);
     try {
-      const res = await apiFetch<{ days: MealPlanDay[]; totalEstimatedCostBrl: number }>(
-        '/api/ai/meal-plan',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            pantryItems: pantry.filter((p) => p.status === 'available'),
-            profile,
-            servings,
-            weekKey,
-          }),
-        },
-      );
+      const res = await apiFetch<{
+        days: MealPlanDay[];
+        totalEstimatedCostBrl: number;
+        dailyCalorieTarget?: number;
+      }>('/api/ai/meal-plan', {
+        method: 'POST',
+        body: JSON.stringify({
+          pantryItems: pantry.filter((p) => p.status === 'available'),
+          profile,
+          servings,
+          weekKey,
+        }),
+      });
 
       await saveWeeklyMealPlan(
         profile.uid,
@@ -137,6 +145,7 @@ export function MealPlannerModule({
         servings,
         res.days,
         res.totalEstimatedCostBrl,
+        res.dailyCalorieTarget || computedTarget.targetKcal,
       );
 
       void logAnalyticsEvent({
@@ -168,7 +177,14 @@ export function MealPlannerModule({
         d.dinner.estimatedCostBrl,
       0,
     );
-    await saveWeeklyMealPlan(profile.uid, weekKey, servings, nextDays, Number(totalCost.toFixed(2)));
+    await saveWeeklyMealPlan(
+      profile.uid,
+      weekKey,
+      servings,
+      nextDays,
+      Number(totalCost.toFixed(2)),
+      activeDailyTarget,
+    );
     setEditingSlot(null);
     setFeedback('Refeição atualizada no seu calendário semanal.');
   };
@@ -196,6 +212,7 @@ export function MealPlannerModule({
       servings,
       copy,
       mealPlan?.totalEstimatedCostBrl || 0,
+      activeDailyTarget,
     );
     setFeedback(`Cardápio reorganizado entre ${copy[idxA].dayLabel} e ${copy[idxB].dayLabel}.`);
   };
@@ -209,41 +226,104 @@ export function MealPlannerModule({
       return;
     }
 
-    const availableNames = pantry
-      .filter((p) => p.status === 'available' && p.quantity > 0)
-      .map((p) => p.name.toLowerCase());
-    const existingShopNames = new Set(shoppingList.map((s) => s.name.toLowerCase()));
+    // Aggregate total grams needed across the 7 days multiplied by the number of people (servings)
+    const existingShopNames = new Set(shoppingList.map((s) => s.name.toLowerCase().trim()));
+    const availablePantry = pantry.filter((p) => p.status === 'available' && p.quantity > 0);
+    const pantryGramsByKey = new Map<string, number>();
+    for (const p of availablePantry) {
+      const taco = findTacoFood(p.name);
+      const key = taco?.key || p.name.toLowerCase().trim();
+      const grams = estimateIngredientGrams(p.name, p.quantity, p.unit, undefined, taco);
+      pantryGramsByKey.set(key, (pantryGramsByKey.get(key) || 0) + grams);
+    }
 
-    const neededMap = new Map<string, number>();
+    const neededGramsMap = new Map<string, { displayName: string; totalGrams: number }>();
     for (const day of days) {
       const slots = [day.breakfast, day.lunch, day.snack, day.dinner];
       for (const slot of slots) {
-        for (const ingName of slot.ingredientsList || []) {
-          const lower = ingName.toLowerCase().trim();
-          if (!lower || isBasicPantryStaple(ingName)) continue;
-          const alreadyInPantry = availableNames.some(
-            (pName) => pName.includes(lower) || lower.includes(pName),
-          );
-          if (!alreadyInPantry && !existingShopNames.has(lower)) {
-            neededMap.set(ingName, (neededMap.get(ingName) || 0) + 1);
-          }
+        const detailed =
+          slot.ingredientsDetail && slot.ingredientsDetail.length > 0
+            ? slot.ingredientsDetail
+            : (slot.ingredientsList || []).map((name) => {
+                const taco = findTacoFood(name);
+                return { name, gramsPerPerson: taco?.defaultGramsPerUnit || 100 };
+              });
+
+        for (const item of detailed) {
+          const cleanName = String(item.name || '').trim();
+          const lower = cleanName.toLowerCase();
+          if (!lower || isBasicPantryStaple(cleanName)) continue;
+
+          const taco = findTacoFood(cleanName);
+          const groupKey = taco?.key || lower;
+          const gramsForPeople = Math.max(10, Number(item.gramsPerPerson) || 100) * servings;
+          const prev = neededGramsMap.get(groupKey);
+          neededGramsMap.set(groupKey, {
+            displayName: prev?.displayName || cleanName,
+            totalGrams: (prev?.totalGrams || 0) + gramsForPeople,
+          });
         }
       }
     }
 
-    if (neededMap.size === 0) {
+    const itemsToAdd: Array<{
+      name: string;
+      category: string;
+      quantity: number;
+      unit: string;
+    }> = [];
+
+    for (const [groupKey, entry] of neededGramsMap.entries()) {
+      const lower = entry.displayName.toLowerCase();
+      if (existingShopNames.has(lower)) continue;
+
+      const availableG = pantryGramsByKey.get(groupKey) || 0;
+      const missingGrams = Math.round(entry.totalGrams - availableG);
+      if (missingGrams < 15) continue;
+
+      const taco = findTacoFood(entry.displayName);
+      let quantity = missingGrams;
+      let unit: string = 'g';
+
+      if (taco?.defaultUnit === 'un' && taco.defaultGramsPerUnit > 0) {
+        quantity = Math.max(1, Math.ceil(missingGrams / taco.defaultGramsPerUnit));
+        unit = 'un';
+      } else if (taco?.defaultUnit === 'ml' || taco?.defaultUnit === 'L') {
+        if (missingGrams >= 1000) {
+          quantity = Number((missingGrams / 1000).toFixed(1));
+          unit = 'L';
+        } else {
+          quantity = Math.round(missingGrams / 10) * 10;
+          unit = 'ml';
+        }
+      } else if (missingGrams >= 1000) {
+        quantity = Number((missingGrams / 1000).toFixed(2));
+        unit = 'kg';
+      } else {
+        quantity = Math.max(50, Math.round(missingGrams / 10) * 10);
+        unit = 'g';
+      }
+
+      itemsToAdd.push({
+        name: entry.displayName,
+        category: taco?.category || 'outros',
+        quantity,
+        unit,
+      });
+    }
+
+    if (itemsToAdd.length === 0) {
       setFeedback('Nenhum ingrediente faltante novo encontrado fora da sua despensa atual.');
       setActiveSubTab('shopping');
       return;
     }
 
-    for (const [name, occurrences] of neededMap.entries()) {
-      const taco = findTacoFood(name);
+    for (const item of itemsToAdd) {
       await addShoppingItem(profile.uid, {
-        name,
-        category: taco?.category || 'outros',
-        quantity: occurrences * servings,
-        unit: taco?.defaultUnit || 'un',
+        name: item.name,
+        category: item.category,
+        quantity: item.quantity,
+        unit: item.unit,
         estimatedPriceBrl: 0,
         priceSource: 'none',
         checked: false,
@@ -252,7 +332,9 @@ export function MealPlannerModule({
     }
 
     setFeedback(
-      `${neededMap.size} item(ns) faltante(s) adicionado(s) à Lista de Compras (itens da despensa foram descontados).`,
+      `${itemsToAdd.length} item(ns) faltante(s) adicionado(s) à Lista de Compras para ${servings} ${
+        servings === 1 ? 'pessoa' : 'pessoas'
+      } (estoque da despensa descontado).`,
     );
     setActiveSubTab('shopping');
   };
@@ -394,7 +476,7 @@ export function MealPlannerModule({
                 ))}
               </select>
               <span className="text-xs text-[#52635B]">
-                Orçamento semanal alvo: {formatBrl(profile.weeklyBudgetBrl || 0)}
+                Meta: <strong className="font-mono tabular-nums text-[#173D32]">{activeDailyTarget} kcal/dia</strong> por pessoa · Compras para {servings} {servings === 1 ? 'pessoa' : 'pessoas'} · Orçamento: {formatBrl(profile.weeklyBudgetBrl || 0)}
               </span>
             </div>
 
@@ -489,15 +571,18 @@ export function MealPlannerModule({
                   </div>
                 </div>
 
-                <div className="mt-3 pt-2.5 border-t border-[#E5ECE8] flex items-center justify-between text-[11px] font-mono tabular-nums text-[#52635B]">
-                  <span>Total dia</span>
-                  <span className="font-semibold text-[#173D32]">
-                    {day.breakfast.calories +
-                      day.lunch.calories +
-                      day.snack.calories +
-                      day.dinner.calories}{' '}
-                    kcal
-                  </span>
+                <div className="mt-3 pt-2.5 border-t border-[#E5ECE8] flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#52635B]">
+                  <div>
+                    <span>Total dia: </span>
+                    <span className="font-semibold text-[#173D32]">
+                      {day.breakfast.calories +
+                        day.lunch.calories +
+                        day.snack.calories +
+                        day.dinner.calories}{' '}
+                      kcal
+                    </span>
+                  </div>
+                  <span className="text-[#52635B]">Meta: {activeDailyTarget} kcal</span>
                 </div>
               </div>
             ))}

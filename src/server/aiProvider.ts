@@ -1,5 +1,6 @@
 import type { GoogleGenAI } from '@google/genai';
 import {
+  calculateDailyCalorieTarget,
   calculateRecipeNutrition,
   estimateIngredientGrams,
   findTacoFood,
@@ -9,6 +10,7 @@ import {
 import type {
   EconomyTipResult,
   MealPlanDay,
+  MealSlot,
   PantryItem,
   RecipeImageKey,
   RecipeIngredient,
@@ -44,7 +46,7 @@ export interface NutrixAIProvider {
     profile: Partial<UserProfile>;
     servings: number;
     weekKey: string;
-  }): Promise<{ days: MealPlanDay[]; totalEstimatedCostBrl: number }>;
+  }): Promise<{ days: MealPlanDay[]; totalEstimatedCostBrl: number; dailyCalorieTarget: number }>;
   analyzeEconomy(input: {
     pantryItems: PantryItem[];
     profile: Partial<UserProfile>;
@@ -452,6 +454,734 @@ function chooseImageKey(title: string, tags: string[]): RecipeImageKey {
   return 'hero';
 }
 
+export interface RawMealPlanIngredient {
+  name: string;
+  gramsEstimate: number;
+}
+
+export interface RawMealPlanSlot {
+  title: string;
+  prepTimeMin: number;
+  ingredientsList: RawMealPlanIngredient[];
+}
+
+export interface RawMealPlanDay {
+  dayKey: string;
+  dayLabel: string;
+  breakfast: RawMealPlanSlot;
+  lunch: RawMealPlanSlot;
+  snack: RawMealPlanSlot;
+  dinner: RawMealPlanSlot;
+}
+
+export function finalizeWeeklyMealPlan(
+  inputRawDays: RawMealPlanDay[],
+  input: {
+    pantryItems: PantryItem[];
+    profile: Partial<UserProfile>;
+    servings: number;
+  },
+): { days: MealPlanDay[]; totalEstimatedCostBrl: number; dailyCalorieTarget: number } {
+  const caloriePlan = calculateDailyCalorieTarget(input.profile);
+  const { targetKcal, minDayKcal, maxDayKcal, mealTargets } = caloriePlan;
+  const safeServings = Math.max(1, Math.min(12, Number(input.servings) || 2));
+  type SlotKey = 'breakfast' | 'lunch' | 'snack' | 'dinner';
+
+  const DAY_LABELS = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
+  const rawDays: RawMealPlanDay[] = Array.from({ length: 7 }, (_, idx) => {
+    const src = inputRawDays[idx];
+    return {
+      dayKey: src?.dayKey || `day_${idx + 1}`,
+      dayLabel: src?.dayLabel || DAY_LABELS[idx],
+      breakfast: src?.breakfast || { title: '', prepTimeMin: 10, ingredientsList: [] },
+      lunch: src?.lunch || { title: '', prepTimeMin: 25, ingredientsList: [] },
+      snack: src?.snack || { title: '', prepTimeMin: 5, ingredientsList: [] },
+      dinner: src?.dinner || { title: '', prepTimeMin: 20, ingredientsList: [] },
+    };
+  });
+
+  // --- Dietary restriction / allergy / dislike filter for deterministic fallbacks & enrichments ---
+  const restrictionsNorm = normalizeName((input.profile.restrictions || []).join(' '));
+  const allergiesNorm = (input.profile.allergies || []).map((a) => normalizeForMatch(a)).filter(Boolean);
+  const dislikesNorm = (input.profile.dislikes || []).map((d) => normalizeForMatch(d)).filter(Boolean);
+
+  const isVegan = restrictionsNorm.includes('vegan');
+  const isVegetarian = isVegan || restrictionsNorm.includes('vegetar');
+  const isDairyFree =
+    isVegan ||
+    restrictionsNorm.includes('lactose') ||
+    restrictionsNorm.includes('sem leite') ||
+    restrictionsNorm.includes('aplv');
+  const isGlutenFree =
+    restrictionsNorm.includes('gluten') || restrictionsNorm.includes('celiac');
+  const isPorkFree =
+    restrictionsNorm.includes('suin') || restrictionsNorm.includes('porco');
+
+  const MEAT_KEYS = new Set([
+    'frango_peito',
+    'frango_peito_cozido',
+    'frango_coxa',
+    'carne_patinho',
+    'carne_patinho_cozida',
+    'lombo_suino',
+    'presunto',
+    'peito_peru',
+    'bacon',
+    'linguica',
+    'tilapia_file',
+    'salmao',
+    'camarao',
+    'atum_lata',
+    'sardinha_lata',
+  ]);
+  const DAIRY_KEYS = new Set([
+    'leite_integral',
+    'creme_leite',
+    'leite_condensado',
+    'iogurte_natural',
+    'queijo_minas',
+    'queijo_mussarela',
+    'queijo_parmesao',
+    'requeijao',
+    'manteiga',
+    'pao_queijo',
+  ]);
+  const GLUTEN_KEYS = new Set([
+    'macarrao_cozido',
+    'macarrao_cru',
+    'pao_frances',
+    'farinha_trigo',
+    'biscoito_agua_sal',
+    'bolo_cenoura',
+    'bolo_simples',
+    'granola',
+  ]);
+
+  const isIngredientAllowed = (name: string): boolean => {
+    const food = findTacoFood(name);
+    const normIng = normalizeForMatch(name);
+    if (isVegetarian && food && MEAT_KEYS.has(food.key)) return false;
+    if (isVegan && food?.key === 'ovo_galinha') return false;
+    if (isDairyFree && food && DAIRY_KEYS.has(food.key)) return false;
+    if (isGlutenFree && food && GLUTEN_KEYS.has(food.key)) return false;
+    if (isPorkFree && food && ['lombo_suino', 'bacon', 'presunto', 'linguica'].includes(food.key)) {
+      return false;
+    }
+    for (const blocked of [...allergiesNorm, ...dislikesNorm]) {
+      if (blocked.length >= 3 && (normIng.includes(blocked) || blocked.includes(normIng))) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const isTemplateAllowed = (tpl: RawMealPlanSlot): boolean =>
+    tpl.ingredientsList.every((ing) => isIngredientAllowed(ing.name));
+
+  const FALLBACK_TEMPLATES: Record<SlotKey, RawMealPlanSlot[]> = {
+    breakfast: [
+      {
+        title: 'Ovos mexidos com pão francês, queijo minas e banana',
+        prepTimeMin: 10,
+        ingredientsList: [
+          { name: 'Ovo de galinha', gramsEstimate: 100 },
+          { name: 'Pão francês', gramsEstimate: 50 },
+          { name: 'Queijo minas', gramsEstimate: 30 },
+          { name: 'Banana prata', gramsEstimate: 90 },
+          { name: 'Azeite de oliva', gramsEstimate: 5 },
+        ],
+      },
+      {
+        title: 'Cuscuz de milho com ovos mexidos e mamão',
+        prepTimeMin: 12,
+        ingredientsList: [
+          { name: 'Cuscuz de milho cozido', gramsEstimate: 180 },
+          { name: 'Ovo de galinha', gramsEstimate: 100 },
+          { name: 'Manteiga', gramsEstimate: 8 },
+          { name: 'Mamão', gramsEstimate: 150 },
+        ],
+      },
+      {
+        title: 'Tapioca recheada com queijo minas e fruta com aveia',
+        prepTimeMin: 10,
+        ingredientsList: [
+          { name: 'Goma de tapioca', gramsEstimate: 80 },
+          { name: 'Queijo minas', gramsEstimate: 45 },
+          { name: 'Banana prata', gramsEstimate: 90 },
+          { name: 'Aveia em flocos', gramsEstimate: 25 },
+        ],
+      },
+      {
+        title: 'Mingau de aveia com banana, leite e pasta de amendoim',
+        prepTimeMin: 10,
+        ingredientsList: [
+          { name: 'Aveia em flocos', gramsEstimate: 50 },
+          { name: 'Leite integral', gramsEstimate: 220 },
+          { name: 'Banana prata', gramsEstimate: 90 },
+          { name: 'Pasta de amendoim', gramsEstimate: 15 },
+        ],
+      },
+      {
+        title: 'Panqueca de banana com aveia e ovos',
+        prepTimeMin: 12,
+        ingredientsList: [
+          { name: 'Ovo de galinha', gramsEstimate: 100 },
+          { name: 'Aveia em flocos', gramsEstimate: 45 },
+          { name: 'Banana prata', gramsEstimate: 100 },
+          { name: 'Mel', gramsEstimate: 15 },
+        ],
+      },
+      {
+        title: 'Tapioca com tofu mexido, banana e pasta de amendoim',
+        prepTimeMin: 12,
+        ingredientsList: [
+          { name: 'Goma de tapioca', gramsEstimate: 80 },
+          { name: 'Tofu', gramsEstimate: 100 },
+          { name: 'Banana prata', gramsEstimate: 90 },
+          { name: 'Pasta de amendoim', gramsEstimate: 20 },
+        ],
+      },
+      {
+        title: 'Cuscuz de milho com banana, aveia e castanhas',
+        prepTimeMin: 12,
+        ingredientsList: [
+          { name: 'Cuscuz de milho cozido', gramsEstimate: 200 },
+          { name: 'Banana prata', gramsEstimate: 100 },
+          { name: 'Aveia em flocos', gramsEstimate: 30 },
+          { name: 'Castanha de caju', gramsEstimate: 20 },
+        ],
+      },
+    ],
+    lunch: [
+      {
+        title: 'Prato feito de frango grelhado com arroz, feijão e cenoura refogada',
+        prepTimeMin: 25,
+        ingredientsList: [
+          { name: 'Peito de frango', gramsEstimate: 140 },
+          { name: 'Arroz branco cozido', gramsEstimate: 180 },
+          { name: 'Feijão carioca cozido', gramsEstimate: 130 },
+          { name: 'Cenoura crua', gramsEstimate: 70 },
+          { name: 'Tomate cru', gramsEstimate: 80 },
+          { name: 'Azeite de oliva', gramsEstimate: 12 },
+        ],
+      },
+      {
+        title: 'Patinho moído refogado com arroz, feijão preto e brócolis',
+        prepTimeMin: 25,
+        ingredientsList: [
+          { name: 'Carne moída patinho', gramsEstimate: 140 },
+          { name: 'Arroz branco cozido', gramsEstimate: 180 },
+          { name: 'Feijão preto cozido', gramsEstimate: 130 },
+          { name: 'Brócolis', gramsEstimate: 80 },
+          { name: 'Azeite de oliva', gramsEstimate: 10 },
+        ],
+      },
+      {
+        title: 'Filé de tilápia assado com batata-doce, arroz integral e salada',
+        prepTimeMin: 30,
+        ingredientsList: [
+          { name: 'Filé de tilápia', gramsEstimate: 160 },
+          { name: 'Arroz integral cozido', gramsEstimate: 150 },
+          { name: 'Batata-doce', gramsEstimate: 160 },
+          { name: 'Tomate cru', gramsEstimate: 90 },
+          { name: 'Azeite de oliva', gramsEstimate: 14 },
+        ],
+      },
+      {
+        title: 'Lombo suíno grelhado com arroz, feijão carioca e abobrinha',
+        prepTimeMin: 25,
+        ingredientsList: [
+          { name: 'Lombo suíno', gramsEstimate: 130 },
+          { name: 'Arroz branco cozido', gramsEstimate: 170 },
+          { name: 'Feijão carioca cozido', gramsEstimate: 120 },
+          { name: 'Abobrinha italiana', gramsEstimate: 100 },
+          { name: 'Azeite de oliva', gramsEstimate: 10 },
+        ],
+      },
+      {
+        title: 'Sobrecoxa assada com mandioca cozida, feijão e salada verde',
+        prepTimeMin: 35,
+        ingredientsList: [
+          { name: 'Sobrecoxa de frango', gramsEstimate: 150 },
+          { name: 'Mandioca', gramsEstimate: 180 },
+          { name: 'Feijão carioca cozido', gramsEstimate: 120 },
+          { name: 'Alface', gramsEstimate: 50 },
+          { name: 'Azeite de oliva', gramsEstimate: 10 },
+        ],
+      },
+      {
+        title: 'Bowl de grão-de-bico com arroz integral, tofu grelhado e legumes',
+        prepTimeMin: 25,
+        ingredientsList: [
+          { name: 'Grão-de-bico cozido', gramsEstimate: 150 },
+          { name: 'Tofu', gramsEstimate: 140 },
+          { name: 'Arroz integral cozido', gramsEstimate: 180 },
+          { name: 'Brócolis', gramsEstimate: 90 },
+          { name: 'Azeite de oliva', gramsEstimate: 14 },
+        ],
+      },
+      {
+        title: 'Arroz com lentilha refogada, ovos cozidos e legumes assados',
+        prepTimeMin: 25,
+        ingredientsList: [
+          { name: 'Arroz branco cozido', gramsEstimate: 180 },
+          { name: 'Lentilha cozida', gramsEstimate: 150 },
+          { name: 'Ovo de galinha', gramsEstimate: 150 },
+          { name: 'Cenoura crua', gramsEstimate: 80 },
+          { name: 'Azeite de oliva', gramsEstimate: 12 },
+        ],
+      },
+    ],
+    snack: [
+      {
+        title: 'Iogurte natural com aveia e banana prata',
+        prepTimeMin: 5,
+        ingredientsList: [
+          { name: 'Iogurte natural', gramsEstimate: 170 },
+          { name: 'Aveia em flocos', gramsEstimate: 30 },
+          { name: 'Banana prata', gramsEstimate: 80 },
+        ],
+      },
+      {
+        title: 'Maçã fatiada com pasta de amendoim',
+        prepTimeMin: 5,
+        ingredientsList: [
+          { name: 'Maçã', gramsEstimate: 130 },
+          { name: 'Pasta de amendoim', gramsEstimate: 25 },
+        ],
+      },
+      {
+        title: 'Vitamina de abacate com aveia',
+        prepTimeMin: 5,
+        ingredientsList: [
+          { name: 'Abacate', gramsEstimate: 100 },
+          { name: 'Aveia em flocos', gramsEstimate: 25 },
+        ],
+      },
+      {
+        title: 'Pipoca caseira com castanhas',
+        prepTimeMin: 8,
+        ingredientsList: [
+          { name: 'Milho de pipoca', gramsEstimate: 35 },
+          { name: 'Castanha de caju', gramsEstimate: 20 },
+        ],
+      },
+      {
+        title: 'Pão de queijo com fruta da estação',
+        prepTimeMin: 10,
+        ingredientsList: [
+          { name: 'Pão de queijo', gramsEstimate: 55 },
+          { name: 'Laranja', gramsEstimate: 130 },
+        ],
+      },
+      {
+        title: 'Banana amassada com aveia e mel',
+        prepTimeMin: 5,
+        ingredientsList: [
+          { name: 'Banana prata', gramsEstimate: 110 },
+          { name: 'Aveia em flocos', gramsEstimate: 35 },
+          { name: 'Mel', gramsEstimate: 12 },
+        ],
+      },
+      {
+        title: 'Manga picada com castanhas de caju',
+        prepTimeMin: 5,
+        ingredientsList: [
+          { name: 'Manga', gramsEstimate: 160 },
+          { name: 'Castanha de caju', gramsEstimate: 25 },
+        ],
+      },
+    ],
+    dinner: [
+      {
+        title: 'Omelete nutritiva com queijo, tomate e pão francês',
+        prepTimeMin: 15,
+        ingredientsList: [
+          { name: 'Ovo de galinha', gramsEstimate: 150 },
+          { name: 'Queijo minas', gramsEstimate: 40 },
+          { name: 'Tomate cru', gramsEstimate: 80 },
+          { name: 'Pão francês', gramsEstimate: 50 },
+          { name: 'Azeite de oliva', gramsEstimate: 8 },
+        ],
+      },
+      {
+        title: 'Macarrão ao molho de tomate com frango desfiado',
+        prepTimeMin: 20,
+        ingredientsList: [
+          { name: 'Macarrão cozido', gramsEstimate: 200 },
+          { name: 'Peito de frango', gramsEstimate: 130 },
+          { name: 'Molho de tomate', gramsEstimate: 100 },
+          { name: 'Azeite de oliva', gramsEstimate: 10 },
+        ],
+      },
+      {
+        title: 'Salada quente de atum com batata cozida, ovos e azeite',
+        prepTimeMin: 20,
+        ingredientsList: [
+          { name: 'Atum em conserva', gramsEstimate: 120 },
+          { name: 'Batata inglesa', gramsEstimate: 200 },
+          { name: 'Ovo de galinha', gramsEstimate: 50 },
+          { name: 'Tomate cru', gramsEstimate: 80 },
+          { name: 'Azeite de oliva', gramsEstimate: 12 },
+        ],
+      },
+      {
+        title: 'Frango refogado com purê de abóbora e arroz',
+        prepTimeMin: 25,
+        ingredientsList: [
+          { name: 'Peito de frango', gramsEstimate: 135 },
+          { name: 'Abóbora cabotiá', gramsEstimate: 180 },
+          { name: 'Arroz branco cozido', gramsEstimate: 130 },
+          { name: 'Azeite de oliva', gramsEstimate: 12 },
+        ],
+      },
+      {
+        title: 'Carne moída com legumes salteados e cuscuz de milho',
+        prepTimeMin: 20,
+        ingredientsList: [
+          { name: 'Carne moída patinho', gramsEstimate: 135 },
+          { name: 'Cuscuz de milho cozido', gramsEstimate: 180 },
+          { name: 'Abobrinha italiana', gramsEstimate: 100 },
+          { name: 'Cenoura crua', gramsEstimate: 60 },
+          { name: 'Azeite de oliva', gramsEstimate: 10 },
+        ],
+      },
+      {
+        title: 'Crepioca recheada de frango desfiado com salada',
+        prepTimeMin: 15,
+        ingredientsList: [
+          { name: 'Goma de tapioca', gramsEstimate: 70 },
+          { name: 'Ovo de galinha', gramsEstimate: 100 },
+          { name: 'Peito de frango', gramsEstimate: 110 },
+          { name: 'Tomate cru', gramsEstimate: 80 },
+          { name: 'Azeite de oliva', gramsEstimate: 8 },
+        ],
+      },
+      {
+        title: 'Refogado de grão-de-bico com batata-doce, brócolis e azeite',
+        prepTimeMin: 20,
+        ingredientsList: [
+          { name: 'Grão-de-bico cozido', gramsEstimate: 160 },
+          { name: 'Batata-doce', gramsEstimate: 180 },
+          { name: 'Brócolis', gramsEstimate: 100 },
+          { name: 'Azeite de oliva', gramsEstimate: 14 },
+        ],
+      },
+    ],
+  };
+
+  const normalizeDishTitle = (title: string): string =>
+    normalizeForMatch(title)
+      .replace(/\b(segunda|terca|quarta|quinta|sexta|sabado|domingo)\b/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  // --- Step A: Weekly Variety Guard (never repeat the same dish more than 2 times per week) ---
+  const titleCounts = new Map<string, number>();
+  const pickAlternativeTemplate = (slotKey: SlotKey): RawMealPlanSlot => {
+    const pool = FALLBACK_TEMPLATES[slotKey];
+    const allowedPool = pool.filter(isTemplateAllowed);
+    const candidates = allowedPool.length > 0 ? allowedPool : pool;
+
+    const unused = candidates.find((c) => (titleCounts.get(normalizeDishTitle(c.title)) || 0) === 0);
+    if (unused) return { ...unused, ingredientsList: unused.ingredientsList.map((i) => ({ ...i })) };
+    const once = candidates.find((c) => (titleCounts.get(normalizeDishTitle(c.title)) || 0) < 2);
+    if (once) return { ...once, ingredientsList: once.ingredientsList.map((i) => ({ ...i })) };
+    const fallback = candidates[0];
+    return { ...fallback, ingredientsList: fallback.ingredientsList.map((i) => ({ ...i })) };
+  };
+
+  const slotKeys: SlotKey[] = ['breakfast', 'lunch', 'snack', 'dinner'];
+  for (const day of rawDays) {
+    for (const slotKey of slotKeys) {
+      let slot = day[slotKey];
+      const validIngs = (slot?.ingredientsList || []).filter(
+        (i) => i && i.name && !isBasicPantryStaple(i.name),
+      );
+      const normTitle = normalizeDishTitle(slot?.title || '');
+      const currentCount = normTitle ? titleCounts.get(normTitle) || 0 : 99;
+
+      if (!normTitle || validIngs.length === 0 || currentCount >= 2) {
+        slot = pickAlternativeTemplate(slotKey);
+        day[slotKey] = slot;
+      }
+      const finalKey = normalizeDishTitle(slot.title);
+      titleCounts.set(finalKey, (titleCounts.get(finalKey) || 0) + 1);
+    }
+  }
+
+  // --- Step B & C: Per-Slot Nutrition Enrichment + Whole-Day Strict Calorie Bounds ---
+  const availablePantry = input.pantryItems.filter((i) => i.status === 'available');
+  const FAT_KEYS = new Set(['azeite_oliva', 'manteiga', 'amendoim', 'castanha', 'maionese']);
+
+  const toRecipeIngredients = (rawIngs: RawMealPlanIngredient[]): RecipeIngredient[] =>
+    rawIngs
+      .filter((i) => i && i.name && !isBasicPantryStaple(i.name))
+      .map((i) => {
+        const cleanName = String(i.name || '').slice(0, 100);
+        const taco = findTacoFood(cleanName);
+        const rawG = Number(i.gramsEstimate);
+        const grams = estimateIngredientGrams(
+          cleanName,
+          Math.max(5, Number.isFinite(rawG) && rawG > 0 ? rawG : taco?.defaultGramsPerUnit || 80),
+          'g',
+          rawG,
+          taco,
+        );
+        const cost = computeIngredientCostFromUserPantry(
+          cleanName,
+          grams * safeServings,
+          availablePantry,
+        );
+        return {
+          name: cleanName,
+          quantity: grams,
+          unit: 'g',
+          gramsEstimate: grams,
+          inPantry: cost.inPantry,
+          estimatedCostBrl: cost.estimatedCostBrl,
+          priceSource: cost.priceSource,
+          tacoMatched: Boolean(taco),
+        };
+      });
+
+  const scaleRawIngredients = (
+    rawIngs: RawMealPlanIngredient[],
+    factor: number,
+  ): RawMealPlanIngredient[] =>
+    rawIngs.map((ing) => {
+      const food = findTacoFood(ing.name);
+      const isFat = Boolean(food && FAT_KEYS.has(food.key));
+      const maxG = isFat ? 25 : 420;
+      const minG = isFat ? 5 : 15;
+      const scaled = Math.round((ing.gramsEstimate * factor) / 5) * 5;
+      return {
+        name: ing.name,
+        gramsEstimate: Math.max(minG, Math.min(maxG, scaled || minG)),
+      };
+    });
+
+  const pickAllowedProtein = (dayIndex: number): { name: string; label: string; grams: number } => {
+    const options = [
+      { name: 'Peito de frango', label: 'frango grelhado', grams: 135 },
+      { name: 'Carne moída patinho', label: 'patinho refogado', grams: 135 },
+      { name: 'Filé de tilápia', label: 'tilápia grelhada', grams: 150 },
+      { name: 'Ovo de galinha', label: 'ovos', grams: 120 },
+      { name: 'Tofu', label: 'tofu grelhado', grams: 150 },
+      { name: 'Grão-de-bico cozido', label: 'grão-de-bico', grams: 150 },
+    ].filter((opt) => isIngredientAllowed(opt.name));
+    if (options.length === 0) return { name: 'Grão-de-bico cozido', label: 'grão-de-bico', grams: 150 };
+    return options[dayIndex % options.length];
+  };
+
+  const calibrateSlot = (
+    slot: RawMealPlanSlot,
+    slotKey: SlotKey,
+    dayIndex: number,
+  ): { title: string; prepTimeMin: number; rawIngs: RawMealPlanIngredient[] } => {
+    const slotTarget = mealTargets[slotKey];
+    let title = String(slot.title || 'Refeição equilibrada').slice(0, 120);
+    let rawIngs: RawMealPlanIngredient[] = (slot.ingredientsList || [])
+      .filter((i) => i && i.name && !isBasicPantryStaple(i.name))
+      .map((i) => {
+        const cleanName = String(i.name).slice(0, 100);
+        const taco = findTacoFood(cleanName);
+        const g = estimateIngredientGrams(
+          cleanName,
+          Math.max(5, Number(i.gramsEstimate) || taco?.defaultGramsPerUnit || 80),
+          'g',
+          Number(i.gramsEstimate),
+          taco,
+        );
+        return { name: cleanName, gramsEstimate: g };
+      });
+
+    const evalSlot = (ings: RawMealPlanIngredient[]) =>
+      calculateRecipeNutrition(toRecipeIngredients(ings), 1).perServing;
+    let perf = evalSlot(rawIngs);
+
+    if (slotKey === 'lunch' || slotKey === 'dinner') {
+      const hasProtein = perf.proteinG >= 16;
+      if (!hasProtein || perf.calories < slotTarget * 0.6) {
+        if (!hasProtein) {
+          const protein = pickAllowedProtein(dayIndex + (slotKey === 'dinner' ? 2 : 0));
+          const alreadyHas = rawIngs.some(
+            (r) => findTacoFood(r.name)?.key === findTacoFood(protein.name)?.key,
+          );
+          if (!alreadyHas) {
+            rawIngs.push({ name: protein.name, gramsEstimate: protein.grams });
+            if (!normalizeName(title).includes(normalizeName(protein.label.split(' ')[0]))) {
+              title = `${title} com ${protein.label}`.slice(0, 120);
+            }
+          }
+        }
+
+        const hasLegume = rawIngs.some((r) => {
+          const k = findTacoFood(r.name)?.key;
+          return k === 'feijao_carioca' || k === 'feijao_preto' || k === 'lentilha' || k === 'grao_de_bico';
+        });
+        perf = evalSlot(rawIngs);
+        if (
+          slotKey === 'lunch' &&
+          !hasLegume &&
+          perf.calories < slotTarget * 0.78 &&
+          isIngredientAllowed('Feijão carioca cozido')
+        ) {
+          rawIngs.push({ name: 'Feijão carioca cozido', gramsEstimate: 110 });
+        }
+
+        const hasOil = rawIngs.some((r) => {
+          const k = findTacoFood(r.name)?.key;
+          return k === 'azeite_oliva' || k === 'manteiga';
+        });
+        perf = evalSlot(rawIngs);
+        if (!hasOil && perf.calories < slotTarget * 0.85 && isIngredientAllowed('Azeite de oliva')) {
+          rawIngs.push({ name: 'Azeite de oliva', gramsEstimate: 10 });
+        }
+      }
+    } else if (perf.calories < slotTarget * 0.6) {
+      const extras: RawMealPlanIngredient[] = [
+        { name: 'Aveia em flocos', gramsEstimate: 30 },
+        { name: 'Banana prata', gramsEstimate: 90 },
+        { name: 'Pasta de amendoim', gramsEstimate: 15 },
+        { name: 'Queijo minas', gramsEstimate: 35 },
+      ];
+      for (const extra of extras) {
+        if (evalSlot(rawIngs).calories >= slotTarget * 0.82) break;
+        if (!isIngredientAllowed(extra.name)) continue;
+        const exists = rawIngs.some(
+          (r) => findTacoFood(r.name)?.key === findTacoFood(extra.name)?.key,
+        );
+        if (!exists) {
+          rawIngs.push(extra);
+        }
+      }
+    }
+
+    perf = evalSlot(rawIngs);
+    if (perf.calories > 0 && (perf.calories < slotTarget * 0.8 || perf.calories > slotTarget * 1.22)) {
+      const rawFactor = slotTarget / perf.calories;
+      const clampedFactor = Math.max(0.55, Math.min(1.85, rawFactor));
+      rawIngs = scaleRawIngredients(rawIngs, clampedFactor);
+    }
+
+    return {
+      title,
+      prepTimeMin: Math.max(5, Math.min(120, Math.round(Number(slot.prepTimeMin) || 20))),
+      rawIngs,
+    };
+  };
+
+  const buildMealSlot = (calibrated: {
+    title: string;
+    prepTimeMin: number;
+    rawIngs: RawMealPlanIngredient[];
+  }): MealSlot => {
+    const ings = toRecipeIngredients(calibrated.rawIngs);
+    const { perServing } = calculateRecipeNutrition(ings, 1);
+    const slotCost = Number(ings.reduce((acc, x) => acc + x.estimatedCostBrl, 0).toFixed(2));
+    const nonStaples = ings.filter((i) => !isBasicPantryStaple(i.name));
+    return {
+      title: calibrated.title,
+      recipeId: '',
+      calories: perServing.calories,
+      proteinG: perServing.proteinG,
+      carbsG: perServing.carbsG,
+      fatG: perServing.fatG,
+      estimatedCostBrl: slotCost,
+      prepTimeMin: calibrated.prepTimeMin,
+      ingredientsList: nonStaples.map((i) => i.name).slice(0, 8),
+      ingredientsDetail: nonStaples
+        .map((i) => ({ name: i.name, gramsPerPerson: Math.round(i.gramsEstimate) }))
+        .slice(0, 8),
+    };
+  };
+
+  let totalCost = 0;
+
+  const days: MealPlanDay[] = rawDays.map((d, dayIdx) => {
+    const slotsData: Record<
+      SlotKey,
+      { title: string; prepTimeMin: number; rawIngs: RawMealPlanIngredient[] }
+    > = {
+      breakfast: calibrateSlot(d.breakfast, 'breakfast', dayIdx),
+      lunch: calibrateSlot(d.lunch, 'lunch', dayIdx),
+      snack: calibrateSlot(d.snack, 'snack', dayIdx),
+      dinner: calibrateSlot(d.dinner, 'dinner', dayIdx),
+    };
+
+    const buildDay = () => ({
+      breakfast: buildMealSlot(slotsData.breakfast),
+      lunch: buildMealSlot(slotsData.lunch),
+      snack: buildMealSlot(slotsData.snack),
+      dinner: buildMealSlot(slotsData.dinner),
+    });
+
+    let built = buildDay();
+    let dayTotal =
+      built.breakfast.calories + built.lunch.calories + built.snack.calories + built.dinner.calories;
+
+    // Whole-day strict guard: NEVER below minDayKcal (>= 1200) and NEVER above maxDayKcal (target + 15%)
+    for (let pass = 0; pass < 4 && (dayTotal < minDayKcal || dayTotal > maxDayKcal); pass++) {
+      if (dayTotal < minDayKcal) {
+        const desired = Math.round(targetKcal * 0.98);
+        const factor = Math.min(1.65, desired / Math.max(1, dayTotal));
+        for (const k of slotKeys) {
+          slotsData[k].rawIngs = scaleRawIngredients(slotsData[k].rawIngs, factor);
+        }
+        built = buildDay();
+        dayTotal =
+          built.breakfast.calories + built.lunch.calories + built.snack.calories + built.dinner.calories;
+
+        if (dayTotal < minDayKcal) {
+          const weakestKey = slotKeys.reduce((best, k) =>
+            built[k].calories / mealTargets[k] < built[best].calories / mealTargets[best] ? k : best,
+          );
+          const booster =
+            weakestKey === 'breakfast' || weakestKey === 'snack'
+              ? isIngredientAllowed('Aveia em flocos')
+                ? { name: 'Aveia em flocos', gramsEstimate: 35 }
+                : { name: 'Banana prata', gramsEstimate: 120 }
+              : isIngredientAllowed('Arroz branco cozido')
+                ? { name: 'Arroz branco cozido', gramsEstimate: 120 }
+                : { name: 'Batata-doce', gramsEstimate: 150 };
+          slotsData[weakestKey].rawIngs.push(booster);
+          built = buildDay();
+          dayTotal =
+            built.breakfast.calories + built.lunch.calories + built.snack.calories + built.dinner.calories;
+        }
+      } else if (dayTotal > maxDayKcal) {
+        const desired = Math.round(targetKcal * 1.04);
+        const factor = Math.max(0.55, desired / Math.max(1, dayTotal));
+        for (const k of slotKeys) {
+          slotsData[k].rawIngs = scaleRawIngredients(slotsData[k].rawIngs, factor);
+        }
+        built = buildDay();
+        dayTotal =
+          built.breakfast.calories + built.lunch.calories + built.snack.calories + built.dinner.calories;
+      }
+    }
+
+    totalCost +=
+      built.breakfast.estimatedCostBrl +
+      built.lunch.estimatedCostBrl +
+      built.snack.estimatedCostBrl +
+      built.dinner.estimatedCostBrl;
+
+    return {
+      dayKey: d.dayKey || `day_${dayIdx + 1}`,
+      dayLabel: d.dayLabel || DAY_LABELS[dayIdx],
+      ...built,
+    };
+  });
+
+  return {
+    days,
+    totalEstimatedCostBrl: Number(totalCost.toFixed(2)),
+    dailyCalorieTarget: targetKcal,
+  };
+}
+
 export class GeminiAIProvider implements NutrixAIProvider {
   readonly providerName = PRIMARY_MODEL;
 
@@ -764,8 +1494,12 @@ REGRAS DE PRECISÃO:
     profile: Partial<UserProfile>;
     servings: number;
     weekKey: string;
-  }): Promise<{ days: MealPlanDay[]; totalEstimatedCostBrl: number }> {
+  }): Promise<{ days: MealPlanDay[]; totalEstimatedCostBrl: number; dailyCalorieTarget: number }> {
     const { ai, ThinkingLevel, Type } = await this.getClient();
+    const caloriePlan = calculateDailyCalorieTarget(input.profile);
+    const { targetKcal, minDayKcal, maxDayKcal, mealTargets } = caloriePlan;
+    const safeServings = Math.max(1, Math.min(12, Number(input.servings) || 2));
+
     const available = input.pantryItems
       .filter((p) => p.status === 'available' && p.quantity > 0)
       .slice(0, 40)
@@ -808,21 +1542,8 @@ REGRAS DE PRECISÃO:
       },
     };
 
-    type RawSlot = {
-      title: string;
-      prepTimeMin: number;
-      ingredientsList: Array<{ name: string; gramsEstimate: number }>;
-    };
-    type RawDay = {
-      dayKey: string;
-      dayLabel: string;
-      breakfast: RawSlot;
-      lunch: RawSlot;
-      snack: RawSlot;
-      dinner: RawSlot;
-    };
-
-    // Split the 7 days into 3 parallel calls so each call finishes in <20s (safe for Vercel 60s limit)
+    // Split the 7 days into 3 parallel calls with distinct culinary themes so each call finishes fast
+    // (<20s, safe for Vercel 60s limit) and naturally varies dishes across the week
     const batches: Array<{
       days: Array<{ dayKey: string; dayLabel: string }>;
       focus: string;
@@ -832,14 +1553,16 @@ REGRAS DE PRECISÃO:
           { dayKey: 'day_1', dayLabel: 'Segunda' },
           { dayKey: 'day_2', dayLabel: 'Terça' },
         ],
-        focus: 'Início de semana prático: priorize ingredientes próximos do vencimento e preparos rápidos.',
+        focus:
+          'Início de semana prático: priorize frango grelhado/desfiado, carne moída ou ovos; café com pão/cuscuz e ovos; almoço tradicional (arroz, feijão, proteína 130–150g, legumes e azeite); lanches com iogurte/aveia/frutas; jantar leve completo.',
       },
       {
         days: [
           { dayKey: 'day_3', dayLabel: 'Quarta' },
           { dayKey: 'day_4', dayLabel: 'Quinta' },
         ],
-        focus: 'Meio de semana variado: alterne proteínas e bases culinárias sem repetir os pratos de Segunda/Terça.',
+        focus:
+          'Meio de semana variado (NÃO repita pratos típicos de Segunda/Terça): use peixe/tilápia, patinho em tiras ou atum; café com tapioca recheada ou mingau de aveia com banana; almoço com batata-doce/mandioca ou arroz integral + lentilha/feijão; jantar com macarrão com proteína ou omelete completa.',
       },
       {
         days: [
@@ -847,16 +1570,24 @@ REGRAS DE PRECISÃO:
           { dayKey: 'day_6', dayLabel: 'Sábado' },
           { dayKey: 'day_7', dayLabel: 'Domingo' },
         ],
-        focus: 'Fim de semana equilibrado e econômico: refeições saborosas, lanches caseiros e aproveitamento total da despensa.',
+        focus:
+          'Fim de semana variado e saboroso (3 dias com pratos DIFERENTES entre si): alterne lombo suíno/sobrecoxa assada, frango assado com legumes, arroz de forno ou risoto; café com panqueca de banana/aveia, pão na chapa com ovo/queijo e cuscuz com ovos; lanches com abacate/amendoim, bolo caseiro ou pipoca caseira com fruta.',
       },
     ];
 
     const sharedContext = `Despensa atual: ${available || 'Despensa vazia — use alimentos brasileiros acessíveis do dia a dia'}.
 Objetivo: ${input.profile.goal || 'Comer de maneira mais equilibrada'}.
-Restrições: ${(input.profile.restrictions || []).join(', ') || 'Nenhuma'}.
+Restrições alimentares (RESPEITAR RIGOROSAMENTE): ${(input.profile.restrictions || []).join(', ') || 'Nenhuma'}.
 Alergias (NUNCA incluir): ${(input.profile.allergies || []).join(', ') || 'Nenhuma'}.
-Alimentos que não gosta: ${(input.profile.dislikes || []).join(', ') || 'Nenhum'}.
-Orçamento semanal: ${input.profile.weeklyBudgetBrl ? `R$ ${input.profile.weeklyBudgetBrl}` : 'Econômico'}.`;
+Alimentos que não gosta (evitar): ${(input.profile.dislikes || []).join(', ') || 'Nenhum'}.
+Orçamento semanal: ${input.profile.weeklyBudgetBrl ? `R$ ${input.profile.weeklyBudgetBrl}` : 'Econômico'}.
+
+METAS CALÓRICAS DIÁRIAS POR PESSOA (1 ADULTO — OBRIGATÓRIO ATINGIR):
+- Meta diária total POR PESSOA: ${targetKcal} kcal (faixa obrigatória por dia: ${minDayKcal} a ${maxDayKcal} kcal).
+- Café da manhã (~25%): ~${mealTargets.breakfast} kcal
+- Almoço (~35%): ~${mealTargets.lunch} kcal — prato completo de adulto (120–150g proteína + 150–200g arroz/tubérculo/massa cozida + 100–130g feijão/leguminosa + legumes/salada + 10g azeite)
+- Lanche (~13%): ~${mealTargets.snack} kcal
+- Jantar (~27%): ~${mealTargets.dinner} kcal — refeição completa de adulto (120–150g proteína + carboidrato + legumes + 10g azeite)`;
 
     const batchResults = await Promise.all(
       batches.map(async (batch) => {
@@ -864,14 +1595,17 @@ Orçamento semanal: ${input.profile.weeklyBudgetBrl ? `R$ ${input.profile.weekly
         const response = await callWithFallback((model, useMinimal) =>
           ai.models.generateContent({
             model,
-            contents: `Monte APENAS os dias ${daySpec} de um planejamento alimentar brasileiro para ${input.servings} pessoa(s).
+            contents: `Monte APENAS os dias ${daySpec} de um planejamento alimentar brasileiro realista para adultos (plano para ${safeServings} pessoa(s)).
 ${sharedContext}
-Diretriz destes dias: ${batch.focus}
+Diretriz exclusiva deste bloco: ${batch.focus}
 
 REGRAS OBRIGATÓRIAS:
-1. Retorne exatamente ${batch.days.length} objetos na ordem pedida (${daySpec}).
-2. Para cada refeição, informe de 2 a 6 ingredientes principais com peso realista em gramas POR PORÇÃO (ex: Peito de frango 150g, Arroz cozido 120g, Bolo de cenoura 70g, Milho de pipoca 40g).
-3. Não liste água, sal ou pimenta como ingredientes principais; use nomes claros de alimentos brasileiros.`,
+1. Retorne exatamente ${batch.days.length} objetos na ordem pedida (${daySpec}), com pratos variados entre os dias.
+2. IMPORTANTE: TODOS os pesos em "gramsEstimate" devem ser POR PESSOA (1 adulto), independentemente de o plano ser para ${safeServings} pessoa(s). NUNCA divida as porções pelo número de pessoas.
+3. Use porções reais de adulto em cada refeição (ex.: Almoço: Peito de frango 140g + Arroz branco cozido 180g + Feijão carioca cozido 120g + Cenoura 60g + Azeite de oliva 10g; Café: Pão francês 60g + Ovo de galinha 100g + Queijo minas 30g + Banana prata 90g + Leite integral 150g).
+4. Se a despensa tiver poucos ingredientes, COMPLEMENTE livremente com proteínas e básicos brasileiros acessíveis (frango, ovos, patinho moído, tilápia, arroz, feijão, aveia, pão, frutas, iogurte, azeite) — NUNCA monte almoço/jantar só de salada ou com menos de 400 kcal.
+5. Não liste água, sal ou pimenta; use nomes claros de alimentos brasileiros (ex.: "Arroz branco cozido", "Feijão carioca cozido", "Peito de frango", "Ovo de galinha", "Azeite de oliva").
+6. Respeite rigorosamente restrições e alergias (se vegetariano/vegano/sem lactose/sem glúten, adapte as proteínas e bases mantendo as metas calóricas).`,
             config: {
               thinkingConfig: {
                 thinkingLevel: useMinimal ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
@@ -882,80 +1616,28 @@ REGRAS OBRIGATÓRIAS:
           }),
         );
 
-        const parsedBatch = parseModelJson<RawDay[]>(response.text, '[]');
+        const parsedBatch = parseModelJson<RawMealPlanDay[]>(response.text, '[]');
         return batch.days.map((expected, idx) => {
           const found =
-            parsedBatch.find((d) => d.dayKey === expected.dayKey) ||
-            parsedBatch[idx];
+            parsedBatch.find((d) => d.dayKey === expected.dayKey) || parsedBatch[idx];
           return {
             dayKey: expected.dayKey,
             dayLabel: expected.dayLabel,
-            breakfast: found?.breakfast || { title: 'Café da manhã equilibrado', prepTimeMin: 10, ingredientsList: [] },
-            lunch: found?.lunch || { title: 'Almoço caseiro equilibrado', prepTimeMin: 25, ingredientsList: [] },
-            snack: found?.snack || { title: 'Lanche prático', prepTimeMin: 5, ingredientsList: [] },
-            dinner: found?.dinner || { title: 'Jantar leve e nutritivo', prepTimeMin: 20, ingredientsList: [] },
+            breakfast: found?.breakfast || { title: '', prepTimeMin: 10, ingredientsList: [] },
+            lunch: found?.lunch || { title: '', prepTimeMin: 25, ingredientsList: [] },
+            snack: found?.snack || { title: '', prepTimeMin: 5, ingredientsList: [] },
+            dinner: found?.dinner || { title: '', prepTimeMin: 20, ingredientsList: [] },
           };
         });
       }),
     );
 
-    const rawDays: RawDay[] = batchResults.flat();
-
-    const availablePantry = input.pantryItems.filter((i) => i.status === 'available');
-    let totalCost = 0;
-
-    const enrichSlot = (slot: RawSlot) => {
-      const ings: RecipeIngredient[] = (slot.ingredientsList || []).map((i) => {
-        const cleanName = String(i.name || '').slice(0, 100);
-        const taco = findTacoFood(cleanName);
-        const grams = estimateIngredientGrams(
-          cleanName,
-          Math.max(1, Number(i.gramsEstimate) || taco?.defaultGramsPerUnit || 80),
-          'g',
-          Number(i.gramsEstimate),
-          taco,
-        );
-        const cost = computeIngredientCostFromUserPantry(cleanName, grams * input.servings, availablePantry);
-        return {
-          name: cleanName,
-          quantity: grams,
-          unit: 'g',
-          gramsEstimate: grams,
-          inPantry: cost.inPantry,
-          estimatedCostBrl: cost.estimatedCostBrl,
-          priceSource: cost.priceSource,
-          tacoMatched: Boolean(taco),
-        };
-      });
-      const { perServing } = calculateRecipeNutrition(ings, 1);
-      const slotCost = Number(ings.reduce((acc, x) => acc + x.estimatedCostBrl, 0).toFixed(2));
-      totalCost += slotCost;
-      return {
-        title: String(slot.title || 'Refeição equilibrada').slice(0, 120),
-        recipeId: '',
-        calories: perServing.calories,
-        proteinG: perServing.proteinG,
-        carbsG: perServing.carbsG,
-        fatG: perServing.fatG,
-        estimatedCostBrl: slotCost,
-        prepTimeMin: Math.max(5, Math.min(120, Math.round(Number(slot.prepTimeMin) || 20))),
-        ingredientsList: ings
-          .filter((i) => !isBasicPantryStaple(i.name))
-          .map((i) => i.name)
-          .slice(0, 8),
-      };
-    };
-
-    const days: MealPlanDay[] = rawDays.slice(0, 7).map((d, idx) => ({
-      dayKey: d.dayKey || `day_${idx + 1}`,
-      dayLabel: d.dayLabel || ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'][idx],
-      breakfast: enrichSlot(d.breakfast),
-      lunch: enrichSlot(d.lunch),
-      snack: enrichSlot(d.snack),
-      dinner: enrichSlot(d.dinner),
-    }));
-
-    return { days, totalEstimatedCostBrl: Number(totalCost.toFixed(2)) };
+    const rawDays: RawMealPlanDay[] = batchResults.flat().slice(0, 7);
+    return finalizeWeeklyMealPlan(rawDays, {
+      pantryItems: input.pantryItems,
+      profile: input.profile,
+      servings: safeServings,
+    });
   }
 
   async analyzeEconomy(input: {

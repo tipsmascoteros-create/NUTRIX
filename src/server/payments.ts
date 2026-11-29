@@ -283,10 +283,10 @@ export function markHotmartEventProcessed(eventId: string): boolean {
 function resolvePlanFromHotmartOffer(offerCode: string, planName: string, priceValue: number): PlanType {
   const cleanOffer = offerCode.trim().toLowerCase();
   if (cleanOffer === HOTMART_OFFER_PREMIUM) return 'premium';
-  if (cleanOffer === HOTMART_OFFER_BASIC) return 'free';
+  if (cleanOffer === HOTMART_OFFER_BASIC) return 'basic';
   if (planName.toLowerCase().includes('premium')) return 'premium';
-  if (planName.toLowerCase().includes('básico') || planName.toLowerCase().includes('basico')) return 'free';
-  return priceValue >= 30 ? 'premium' : 'free';
+  if (planName.toLowerCase().includes('básico') || planName.toLowerCase().includes('basico')) return 'basic';
+  return priceValue >= 30 ? 'premium' : 'basic';
 }
 
 export function processHotmartWebhookEvent(body: unknown): {
@@ -330,7 +330,9 @@ export function processHotmartWebhookEvent(body: unknown): {
   const resolvedPlan =
     offerCode || planName || priceValue > 0
       ? resolvePlanFromHotmartOffer(offerCode, planName, priceValue)
-      : existing?.plan || 'free';
+      : existing?.plan === 'premium'
+        ? 'premium'
+        : 'basic';
 
   let nextStatus: EntitlementStatus | null = null;
   let action: 'activated' | 'revoked' | 'ignored' = 'ignored';
@@ -416,9 +418,15 @@ export async function lookupHotmartEntitlementForEmail(
 
   const cached = hotmartEntitlements.get(normalized);
   if (cached) {
+    const normalizedPlan: PlanType =
+      cached.status === 'active'
+        ? cached.plan === 'premium'
+          ? 'premium'
+          : 'basic'
+        : cached.plan;
     return {
       active: cached.status === 'active',
-      plan: cached.plan,
+      plan: normalizedPlan,
       status: cached.status,
       provider: 'hotmart',
       transaction: cached.transaction,

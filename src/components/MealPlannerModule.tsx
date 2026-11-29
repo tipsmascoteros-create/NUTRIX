@@ -9,7 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { findTacoFood } from '../data/tacoDatabase.ts';
+import { findTacoFood, isBasicPantryStaple } from '../data/tacoDatabase.ts';
 import { apiFetch } from '../lib/apiClient.ts';
 import { formatBrl, getCurrentIsoWeekKey } from '../lib/formatters.ts';
 import {
@@ -220,7 +220,7 @@ export function MealPlannerModule({
       for (const slot of slots) {
         for (const ingName of slot.ingredientsList || []) {
           const lower = ingName.toLowerCase().trim();
-          if (!lower) continue;
+          if (!lower || isBasicPantryStaple(ingName)) continue;
           const alreadyInPantry = availableNames.some(
             (pName) => pName.includes(lower) || lower.includes(pName),
           );

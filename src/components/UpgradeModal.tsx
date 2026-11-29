@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Check, CreditCard, ExternalLink, ShieldCheck, X } from 'lucide-react';
+import {
+  ArrowRight,
+  BarChart3,
+  CalendarDays,
+  Camera,
+  Check,
+  CreditCard,
+  ExternalLink,
+  Lock,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
 import {
   buildHotmartCheckoutUrl,
   trackPlanCheckoutClick,
@@ -8,70 +19,128 @@ import {
 import { logAnalyticsEvent } from '../lib/nutrixService.ts';
 import type { UserProfile } from '../types/nutrix.ts';
 
-interface UpgradeModalProps {
-  open: boolean;
+export type LockedFeatureKey = 'photo' | 'planner' | 'economy';
+
+export interface UpgradeModalRequest {
+  mode: 'plans' | 'free_limit' | 'feature_lock';
   reason?: string;
+  featureKey?: LockedFeatureKey;
   initialPlan?: CheckoutPlan;
+}
+
+interface UpgradeModalProps {
+  request: UpgradeModalRequest | null;
   profile: UserProfile | null;
   basicPriceBrl?: number;
   priceBrl?: number;
   onClose: () => void;
 }
 
+const FEATURE_LOCK_COPY: Record<
+  LockedFeatureKey,
+  {
+    icon: typeof Camera;
+    badge: string;
+    title: string;
+    description: string;
+    benefits: string[];
+  }
+> = {
+  photo: {
+    icon: Camera,
+    badge: 'Recurso exclusivo dos planos pagos',
+    title: 'Foto da geladeira e despensa',
+    description:
+      'Tire uma foto da sua geladeira ou bancada e deixe o NUTRIX identificar os ingredientes automaticamente — sem precisar digitar um por um.',
+    benefits: [
+      'Cadastre vários alimentos em segundos com confirmação rápida',
+      'Despensa ilimitada com alertas de validade para evitar desperdício',
+      'Receitas personalizadas instantâneas com tudo o que a foto reconheceu',
+    ],
+  },
+  planner: {
+    icon: CalendarDays,
+    badge: 'Recurso exclusivo dos planos pagos',
+    title: 'Planejamento Semanal & Lista de Compras',
+    description:
+      'Monte café da manhã, almoço, lanche e jantar de segunda a domingo e gere sua lista de compras já descontando o que você tem em casa.',
+    benefits: [
+      'Cardápio completo para os 7 dias adaptado ao seu objetivo e orçamento',
+      'Lista de compras organizada por categoria sem comprar repetido',
+      'Menos tempo decidindo o que cozinhar todos os dias',
+    ],
+  },
+  economy: {
+    icon: BarChart3,
+    badge: 'Recurso exclusivo dos planos pagos',
+    title: 'Economia Doméstica & Zero Desperdício',
+    description:
+      'Descubra quanto custa cada refeição, controle seu orçamento semanal e receba sugestões de substituições econômicas que preservam os nutrientes.',
+    benefits: [
+      'Custo real por porção e comparativo de receitas econômicas',
+      'Painel Zero Desperdício com prioridade para alimentos perto de vencer',
+      'Evolução nutricional dos últimos 7 dias e substituições inteligentes',
+    ],
+  },
+};
+
 const BASIC_HIGHLIGHTS = [
-  'Perfil alimentar completo com alergias, restrições e orçamento',
-  'Até 30 ingredientes ativos organizados na sua despensa',
+  'Até 30 ingredientes ativos na despensa',
   'Até 12 receitas personalizadas por semana no Chef',
-  'Calorias, proteínas, carboidratos, gorduras e fibras por porção',
-  'Ajuste dinâmico de porções, favoritos e lista de ingredientes',
-  'Lista de compras integrada e histórico das últimas 15 receitas',
+  'Perfil alimentar completo com alergias e restrições',
+  'Calorias, proteínas, carboidratos, gorduras e fibras',
+  'Lista de compras integrada aos ingredientes faltantes',
 ];
 
 const PREMIUM_HIGHLIGHTS = [
-  'Despensa e geladeira ilimitadas com alertas de vencimento',
-  'Reconhecimento de ingredientes por fotografia com confirmação',
-  'Geração ampliada de receitas no Chef adaptadas ao seu perfil',
-  'Análise nutricional completa com micronutrientes e histórico ilimitado',
-  'Planejador semanal automático (café, almoço, lanche e jantar)',
-  'Lista de compras inteligente descontando o que você já tem em casa',
-  'Controle de orçamento alimentar, custo por porção e substituições econômicas',
-  'Painel Zero Desperdício e memória adaptativa de preferências',
+  'Geração ampliada de receitas no Chef sem aperto',
+  'Foto da geladeira com reconhecimento automático',
+  'Despensa ilimitada com alertas de vencimento',
+  'Planejamento alimentar semanal automático (7 dias)',
+  'Economia doméstica, custo por porção e Zero Desperdício',
+  'Micronutrientes completos e histórico ilimitado',
 ];
 
 export function UpgradeModal({
-  open,
-  reason,
-  initialPlan = 'premium',
+  request,
   profile,
   basicPriceBrl = 19,
   priceBrl = 37,
   onClose,
 }: UpgradeModalProps) {
-  const [selectedPlan, setSelectedPlan] = useState<CheckoutPlan>(initialPlan);
+  const [showingPlans, setShowingPlans] = useState(false);
 
   useEffect(() => {
-    if (!open) return;
-    setSelectedPlan(initialPlan);
-  }, [open, initialPlan]);
+    if (!request) return;
+    setShowingPlans(request.mode !== 'feature_lock');
+  }, [request]);
 
-  if (!open) return null;
+  if (!request) return null;
 
-  const isPremiumSelected = selectedPlan === 'premium';
-  const activePrice = isPremiumSelected ? priceBrl : basicPriceBrl;
-  const activeHighlights = isPremiumSelected ? PREMIUM_HIGHLIGHTS : BASIC_HIGHLIGHTS;
-  const checkoutHref = buildHotmartCheckoutUrl(selectedPlan, {
+  const isFreeLimit = request.mode === 'free_limit';
+  const featureInfo =
+    request.mode === 'feature_lock' && request.featureKey
+      ? FEATURE_LOCK_COPY[request.featureKey]
+      : null;
+
+  const basicCheckoutHref = buildHotmartCheckoutUrl('basic', {
     email: profile?.email,
     name: profile?.displayName,
   });
 
-  const handleCheckoutClick = () => {
-    trackPlanCheckoutClick(selectedPlan);
+  const premiumCheckoutHref = buildHotmartCheckoutUrl('premium', {
+    email: profile?.email,
+    name: profile?.displayName,
+  });
+
+  const handleCheckoutClick = (plan: CheckoutPlan) => {
+    trackPlanCheckoutClick(plan);
     if (profile) {
       void logAnalyticsEvent({
         userId: profile.uid,
         eventName: 'checkout_started',
         plan: profile.plan,
-        metadata: `provider:hotmart;target:${selectedPlan};reason:${reason || 'upgrade_modal'}`,
+        metadata: `provider:hotmart;target:${plan};mode:${request.mode};reason:${(request.reason || request.featureKey || 'upgrade_modal').slice(0, 120)}`,
         analyticsConsent: profile.analyticsConsent,
       });
     }
@@ -82,108 +151,224 @@ export function UpgradeModal({
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Escolher assinatura NUTRIX"
+      aria-label="Planos NUTRIX"
     >
-      <div className="bg-white border border-[#DCE4DF] rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto">
-        <div className="bg-[#173D32] text-white p-6 sm:p-8 relative">
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="absolute top-5 right-5 p-2 rounded-lg text-white/75 hover:text-white hover:bg-white/10"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      <div className="bg-white border border-[#DCE4DF] rounded-2xl max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-xl">
+        {/* Feature Lock Intro View (before clicking "Ver planos") */}
+        {featureInfo && !showingPlans ? (
+          <div>
+            <div className="bg-[#173D32] text-white p-6 sm:p-8 relative">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fechar"
+                className="absolute top-5 right-5 p-2 rounded-lg text-white/75 hover:text-white hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
 
-          {/* Plan Switcher */}
-          <div className="inline-flex p-1 rounded-xl bg-white/10 border border-white/15 mb-4">
-            <button
-              type="button"
-              onClick={() => setSelectedPlan('basic')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                selectedPlan === 'basic'
-                  ? 'bg-[#C3F28B] text-[#173D32]'
-                  : 'text-white/85 hover:text-white'
-              }`}
-            >
-              NUTRIX Básico · R$&nbsp;{basicPriceBrl},00/mês
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedPlan('premium')}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                selectedPlan === 'premium'
-                  ? 'bg-[#C3F28B] text-[#173D32]'
-                  : 'text-white/85 hover:text-white'
-              }`}
-            >
-              NUTRIX Premium · R$&nbsp;{priceBrl},00/mês
-            </button>
-          </div>
-
-          <p className="text-xs font-medium text-[#C3F28B] mb-1.5">
-            {isPremiumSelected
-              ? 'NUTRIX Premium · Mais escolhido · Assinatura recorrente mensal'
-              : 'NUTRIX Básico · Essencial para o dia a dia · Menos de R$ 0,65/dia'}
-          </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-semibold text-balance">
-            {isPremiumSelected
-              ? 'Organize sua alimentação e economize todos os meses'
-              : 'Comece com praticidade gastando pouco por mês'}
-          </h2>
-          {reason && (
-            <p className="text-sm text-white/85 mt-2 leading-relaxed">{reason}</p>
-          )}
-          <div className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <span className="font-display text-4xl font-bold tabular-nums text-[#C3F28B] whitespace-nowrap shrink-0">
-              R$&nbsp;{activePrice.toFixed(2).replace('.', ',')}
-            </span>
-            <span className="text-sm text-white/80">/ mês · cancele quando quiser</span>
-          </div>
-          {!isPremiumSelected && (
-            <p className="text-xs text-[#C3F28B]/90 mt-2">
-              Por apenas R$ {(priceBrl - basicPriceBrl).toFixed(2).replace('.', ',')} a mais por mês
-              no Premium, você libera foto da geladeira, despensa ilimitada e planejador semanal.
-            </p>
-          )}
-        </div>
-
-        <div className="p-6 sm:p-8 space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {activeHighlights.map((item) => (
-              <div key={item} className="flex items-start gap-2.5 text-sm text-[#24342D]">
-                <Check className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
-                <span>{item}</span>
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white/10 border border-white/15 text-xs font-medium text-[#C3F28B] mb-4">
+                <Lock className="w-3.5 h-3.5" />
+                <span>{featureInfo.badge}</span>
               </div>
-            ))}
-          </div>
 
-          <div className="border-t border-[#E5ECE8] pt-5 space-y-3.5">
-            <a
-              href={checkoutHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handleCheckoutClick}
-              className="w-full py-3.5 px-5 rounded-xl bg-[#173D32] text-white font-semibold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors flex items-center justify-center gap-2.5 whitespace-nowrap"
-            >
-              <CreditCard className="w-4 h-4 text-[#C3F28B]" />
-              <span>
-                {isPremiumSelected
-                  ? `Assinar NUTRIX Premium — R$ ${priceBrl},00/mês`
-                  : `Assinar NUTRIX Básico — R$ ${basicPriceBrl},00/mês`}
-              </span>
-              <ExternalLink className="w-4 h-4 opacity-80" />
-            </a>
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-xl bg-[#C3F28B] text-[#173D32] flex items-center justify-center shrink-0">
+                  <featureInfo.icon className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-2xl font-bold leading-snug">
+                    {featureInfo.title}
+                  </h2>
+                  <p className="text-sm text-white/85 mt-1.5 leading-relaxed">
+                    {featureInfo.description}
+                  </p>
+                </div>
+              </div>
+            </div>
 
-            <div className="flex items-center gap-2 text-xs text-[#52635B]">
-              <ShieldCheck className="w-4 h-4 text-[#173D32] shrink-0" />
-              <span>
-                Pagamento recorrente seguro via Hotmart (Cartão ou Pix). Nenhum dado de cartão é
-                armazenado no NUTRIX e você pode cancelar quando quiser.
-              </span>
+            <div className="p-6 sm:p-8 space-y-6">
+              <div className="space-y-2.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[#52635B]">
+                  O que você ganha ao desbloquear
+                </p>
+                <ul className="space-y-2.5">
+                  {featureInfo.benefits.map((benefit) => (
+                    <li
+                      key={benefit}
+                      className="flex items-start gap-2.5 text-sm text-[#1D2E27]"
+                    >
+                      <Check className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
+                      <span>{benefit}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-[#E5ECE8]">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full sm:w-auto px-5 py-3 rounded-xl border border-[#DCE4DF] text-sm font-medium text-[#455750] hover:bg-[#F5F7F5]"
+                >
+                  Continuar no plano grátis
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowingPlans(true)}
+                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#173D32] text-white text-sm font-bold hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2"
+                >
+                  <span>Ver planos</span>
+                  <ArrowRight className="w-4 h-4 text-[#C3F28B]" />
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          /* Plans Comparison View (used for free_limit, plans, and after clicking "Ver planos") */
+          <div>
+            <div className="bg-[#173D32] text-white p-6 sm:p-7 relative">
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fechar"
+                className="absolute top-5 right-5 p-2 rounded-lg text-white/75 hover:text-white hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+
+              {isFreeLimit ? (
+                <div className="pr-8">
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-balance">
+                    Você usou suas 3 receitas grátis 🎉
+                  </h2>
+                  <p className="text-sm sm:text-base text-white/90 mt-2 leading-relaxed">
+                    Continue cozinhando com o que tem em casa por menos de R$&nbsp;0,65 por dia.
+                  </p>
+                </div>
+              ) : (
+                <div className="pr-8">
+                  <p className="text-xs font-medium text-[#C3F28B] mb-1">
+                    Escolha seu plano · Cancele quando quiser
+                  </p>
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-balance">
+                    {featureInfo
+                      ? `Desbloqueie ${featureInfo.title} e muito mais`
+                      : 'Desbloqueie todo o potencial do NUTRIX'}
+                  </h2>
+                  {request.reason && (
+                    <p className="text-sm text-white/85 mt-2 leading-relaxed">{request.reason}</p>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 sm:p-7 space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
+                {/* BÁSICO CARD */}
+                <div className="border border-[#C5D5CC] rounded-2xl p-5 sm:p-6 bg-[#F5F7F5] flex flex-col justify-between">
+                  <div>
+                    <p className="text-xs font-medium text-[#455750]">
+                      Essencial · Menos de R$ 0,65/dia
+                    </p>
+                    <h3 className="font-display text-xl font-bold text-[#111B17] mt-1">
+                      NUTRIX Básico
+                    </h3>
+                    <div className="mt-3 flex items-baseline gap-1.5">
+                      <span className="font-display text-3xl font-bold tabular-nums text-[#111B17]">
+                        R$&nbsp;{basicPriceBrl},00
+                      </span>
+                      <span className="text-xs text-[#455750]">/ mês</span>
+                    </div>
+
+                    <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-[#24342D]">
+                      {BASIC_HIGHLIGHTS.map((item) => (
+                        <li key={item} className="flex items-start gap-2">
+                          <Check className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-6 space-y-2.5">
+                    <a
+                      href={basicCheckoutHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => handleCheckoutClick('basic')}
+                      className="w-full py-3 px-4 rounded-xl bg-white border border-[#173D32] text-[#173D32] font-bold text-sm hover:bg-[#173D32] hover:text-white transition-colors flex items-center justify-center gap-2"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>Assinar Básico · R$ {basicPriceBrl}/mês</span>
+                      <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                    </a>
+                    <p className="text-[11px] text-[#455750] text-center leading-snug">
+                      Garantia incondicional de 7 dias — se não gostar, devolvemos seu dinheiro
+                    </p>
+                  </div>
+                </div>
+
+                {/* PREMIUM CARD (Highlighted as Mais escolhido) */}
+                <div className="border-2 border-[#173D32] rounded-2xl p-5 sm:p-6 bg-[#173D32] text-white flex flex-col justify-between relative">
+                  <div>
+                    <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#C3F28B] text-[#173D32] text-[11px] font-bold mb-2">
+                      Mais escolhido
+                    </div>
+                    <h3 className="font-display text-xl font-bold">NUTRIX Premium</h3>
+                    <div className="mt-2.5 flex items-baseline gap-1.5">
+                      <span className="font-display text-3xl font-bold tabular-nums text-[#C3F28B]">
+                        R$&nbsp;{priceBrl},00
+                      </span>
+                      <span className="text-xs text-white/80">/ mês</span>
+                    </div>
+
+                    <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-white/95">
+                      {PREMIUM_HIGHLIGHTS.map((item) => (
+                        <li key={item} className="flex items-start gap-2">
+                          <Check className="w-4 h-4 text-[#C3F28B] shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="mt-6 space-y-2.5">
+                    <a
+                      href={premiumCheckoutHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => handleCheckoutClick('premium')}
+                      className="w-full py-3 px-4 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors flex items-center justify-center gap-2"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>Assinar Premium · R$ {priceBrl}/mês</span>
+                      <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                    </a>
+                    <p className="text-[11px] text-white/80 text-center leading-snug">
+                      Garantia incondicional de 7 dias — se não gostar, devolvemos seu dinheiro
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-[#E5ECE8] text-xs text-[#52635B]">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#173D32] shrink-0" />
+                  <span>
+                    Pagamento seguro via Hotmart (Cartão ou Pix) usando seu e-mail{' '}
+                    <strong className="text-[#111B17]">{profile?.email}</strong>.
+                  </span>
+                </div>
+                {isFreeLimit && (
+                  <span className="text-[#173D32] font-medium">
+                    Suas receitas já geradas continuam salvas no histórico.
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,23 +1,37 @@
 import { useState } from 'react';
 import { deleteUser } from 'firebase/auth';
-import { CreditCard, Download, ExternalLink, ShieldCheck, Trash2, X } from 'lucide-react';
+import {
+  CreditCard,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { auth, logoutUser } from '../lib/firebase.ts';
 import {
   deleteAllUserDataLgpd,
   exportUserDataLgpd,
   updateUserProfileFields,
 } from '../lib/nutrixService.ts';
-import { NUTRITION_GOALS, type UserProfile } from '../types/nutrix.ts';
+import { FREE_PLAN_MAX_RECIPES, NUTRITION_GOALS, type UserProfile } from '../types/nutrix.ts';
 import type { LegalTab } from './LegalModal.tsx';
 
 interface ProfileAccountModuleProps {
   profile: UserProfile;
+  recheckingEntitlement?: boolean;
+  entitlementStatusMsg?: string;
+  onRecheckEntitlement?: () => void;
   onOpenUpgrade: (reason: string) => void;
   onOpenLegal: (tab: LegalTab) => void;
 }
 
 export function ProfileAccountModule({
   profile,
+  recheckingEntitlement = false,
+  entitlementStatusMsg = '',
+  onRecheckEntitlement,
   onOpenUpgrade,
   onOpenLegal,
 }: ProfileAccountModuleProps) {
@@ -128,52 +142,100 @@ export function ProfileAccountModule({
       )}
 
       {/* Subscription Card */}
-      <div className="bg-white border border-[#DCE4DF] rounded-2xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs text-[#52635B]">
-            <CreditCard className="w-4 h-4 text-[#173D32]" />
-            <span>Plano atual da assinatura</span>
+      <div className="bg-white border border-[#DCE4DF] rounded-2xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-xs text-[#52635B]">
+              <CreditCard className="w-4 h-4 text-[#173D32]" />
+              <span>Plano atual da conta</span>
+            </div>
+            <h2 className="font-display text-xl font-bold text-[#111B17]">
+              {profile.plan === 'premium'
+                ? 'NUTRIX Premium (R$ 37,00/mês)'
+                : profile.plan === 'basic'
+                  ? 'NUTRIX Básico (R$ 19,00/mês)'
+                  : 'NUTRIX Plano Grátis (3 receitas grátis)'}
+            </h2>
+            <p className="text-xs text-[#52635B]">
+              {profile.plan === 'free'
+                ? `${Math.max(0, FREE_PLAN_MAX_RECIPES - (profile.freeRecipesUsed ?? 0))} de ${FREE_PLAN_MAX_RECIPES} receitas grátis restantes · Conta: ${profile.email}`
+                : `Status: ${
+                    profile.subscriptionStatus === 'active'
+                      ? profile.subscriptionProvider === 'hotmart'
+                        ? 'Assinatura ativa via Hotmart'
+                        : 'Assinatura ativa'
+                      : 'Assinatura pendente de confirmação'
+                  } · Conta: ${profile.email}`}
+            </p>
           </div>
-          <h2 className="font-display text-xl font-bold text-[#111B17]">
-            {profile.plan === 'premium'
-              ? 'NUTRIX Premium (R$ 37,00/mês)'
-              : 'NUTRIX Básico (R$ 19,00/mês)'}
-          </h2>
-          <p className="text-xs text-[#52635B]">
-            Status:{' '}
-            {profile.subscriptionStatus === 'active'
-              ? profile.subscriptionProvider === 'hotmart'
-                ? 'Assinatura ativa via Hotmart'
-                : 'Assinatura ativa'
-              : 'Assinatura pendente de confirmação'}{' '}
-            · Conta: {profile.email}
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {profile.plan === 'free' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenUpgrade(
+                      'Escolha o NUTRIX Básico (R$ 19/mês) ou Premium (R$ 37/mês) com garantia incondicional de 7 dias.',
+                    )
+                  }
+                  className="px-4 py-2.5 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] whitespace-nowrap"
+                >
+                  Ver planos
+                </button>
+                {onRecheckEntitlement && (
+                  <button
+                    type="button"
+                    disabled={recheckingEntitlement}
+                    onClick={onRecheckEntitlement}
+                    className="px-4 py-2.5 rounded-xl border border-[#DCE4DF] text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] whitespace-nowrap inline-flex items-center gap-1.5 disabled:opacity-60"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${recheckingEntitlement ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {recheckingEntitlement
+                        ? 'Verificando...'
+                        : 'Já assinei na Hotmart'}
+                    </span>
+                  </button>
+                )}
+              </>
+            )}
+
+            {profile.plan === 'basic' && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenUpgrade(
+                    'Evolua para o NUTRIX Premium (R$ 37,00/mês) e desbloqueie foto da geladeira, despensa ilimitada e planejador semanal.',
+                  )
+                }
+                className="px-4 py-2.5 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] whitespace-nowrap"
+              >
+                Evoluir para Premium
+              </button>
+            )}
+
+            {profile.plan !== 'free' && (
+              <a
+                href="https://consumer.hotmart.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 rounded-xl border border-[#DCE4DF] text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] whitespace-nowrap inline-flex items-center gap-1.5"
+              >
+                <span>Gerenciar ou cancelar na Hotmart</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {profile.plan === 'free' && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenUpgrade(
-                  'Evolua para o NUTRIX Premium (R$ 37,00/mês) e desbloqueie foto da geladeira, despensa ilimitada e planejador semanal.',
-                )
-              }
-              className="px-4 py-2.5 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] whitespace-nowrap"
-            >
-              Evoluir para Premium
-            </button>
-          )}
-          <a
-            href="https://consumer.hotmart.com"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2.5 rounded-xl border border-[#DCE4DF] text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] whitespace-nowrap inline-flex items-center gap-1.5"
-          >
-            <span>Gerenciar ou cancelar na Hotmart</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        </div>
+        {entitlementStatusMsg && (
+          <div className="p-3 rounded-xl bg-[#F5F7F5] border border-[#DCE4DF] text-xs text-[#24342D]">
+            {entitlementStatusMsg}
+          </div>
+        )}
       </div>
 
       {/* Nutritional Profile & Adaptive Memory */}

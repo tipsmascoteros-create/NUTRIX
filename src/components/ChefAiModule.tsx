@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChefHat,
@@ -12,7 +12,8 @@ import {
   Utensils,
 } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
-import { apiFetch } from '../lib/apiClient.ts';
+import { isBasicPantryStaple } from '../data/tacoDatabase.ts';
+import { ApiError, apiFetch } from '../lib/apiClient.ts';
 import { formatBrl, getCurrentIsoWeekKey, getTodayIso } from '../lib/formatters.ts';
 import {
   addNutritionLog,
@@ -25,12 +26,13 @@ import {
   updateUserProfileFields,
 } from '../lib/nutrixService.ts';
 import { FoodImage } from './FoodImage.tsx';
-import type {
-  AppConfig,
-  MealType,
-  PantryItem,
-  SavedRecipe,
-  UserProfile,
+import {
+  FREE_PLAN_MAX_RECIPES,
+  type AppConfig,
+  type MealType,
+  type PantryItem,
+  type SavedRecipe,
+  type UserProfile,
 } from '../types/nutrix.ts';
 
 interface ChefAiModuleProps {
@@ -39,7 +41,9 @@ interface ChefAiModuleProps {
   pantry: PantryItem[];
   recipes: SavedRecipe[];
   initialPrioritizeExpiring?: boolean;
+  initialRecipeId?: string | null;
   onOpenUpgrade: (reason: string) => void;
+  onOpenFreeLimit: () => void;
 }
 
 const RECIPE_FILTERS = [
@@ -97,13 +101,30 @@ export function ChefAiModule({
   pantry,
   recipes,
   initialPrioritizeExpiring = false,
+  initialRecipeId = null,
   onOpenUpgrade,
+  onOpenFreeLimit,
 }: ChefAiModuleProps) {
+  const isFree = profile.plan === 'free';
+  const isBasic = profile.plan === 'basic';
   const isPremium = profile.plan === 'premium';
   const currentWeek = getCurrentIsoWeekKey();
   const weeklyUsed =
     profile.weeklyRecipesResetAt === currentWeek ? profile.weeklyRecipesCount : 0;
-  const remainingFree = Math.max(0, config.freeWeeklyRecipes - weeklyUsed);
+  const remainingBasicWeekly = Math.max(0, config.freeWeeklyRecipes - weeklyUsed);
+
+  const [localFreeUsedFloor, setLocalFreeUsedFloor] = useState(0);
+  const freeUsed = Math.max(profile.freeRecipesUsed ?? 0, localFreeUsedFloor);
+  const freeRemaining = Math.max(0, FREE_PLAN_MAX_RECIPES - freeUsed);
+
+  const freeCounterLabel =
+    freeRemaining >= 3
+      ? 'Você tem 3 receitas grátis'
+      : freeRemaining === 2
+        ? 'Restam 2 receitas grátis'
+        : freeRemaining === 1
+          ? 'Última receita grátis'
+          : 'Você usou suas 3 receitas grátis';
 
   const [customPrompt, setCustomPrompt] = useState(
     initialPrioritizeExpiring
@@ -120,13 +141,22 @@ export function ChefAiModule({
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
-  const [activeRecipeId, setActiveRecipeId] = useState<string | null>(recipes[0]?.id || null);
+  const [activeRecipeId, setActiveRecipeId] = useState<string | null>(
+    initialRecipeId || recipes[0]?.id || null,
+  );
   const [viewServings, setViewServings] = useState<number | null>(null);
   const [logMealType, setLogMealType] = useState<MealType>('almoco');
 
+  useEffect(() => {
+    if (initialRecipeId) {
+      setActiveRecipeId(initialRecipeId);
+      setViewServings(null);
+    }
+  }, [initialRecipeId]);
+
   const visibleRecipes = useMemo(
-    () => (isPremium ? recipes : recipes.slice(0, config.freeHistoryLimit)),
-    [recipes, isPremium, config.freeHistoryLimit],
+    () => (isPremium || isFree ? recipes : recipes.slice(0, config.freeHistoryLimit)),
+    [recipes, isPremium, isFree, config.freeHistoryLimit],
   );
 
   const selectedRecipe = useMemo(() => {
@@ -147,7 +177,12 @@ export function ChefAiModule({
     setError('');
     setToast('');
 
-    if (!isPremium && weeklyUsed >= config.freeWeeklyRecipes) {
+    if (isFree && freeUsed >= FREE_PLAN_MAX_RECIPES) {
+      onOpenFreeLimit();
+      return;
+    }
+
+    if (isBasic && weeklyUsed >= config.freeWeeklyRecipes) {
       void logAnalyticsEvent({
         userId: profile.uid,
         eventName: 'free_limit_reached',
@@ -171,6 +206,7 @@ export function ChefAiModule({
 
       const res = await apiFetch<{
         recipes: Array<Omit<SavedRecipe, 'id' | 'userId' | 'createdAt' | 'updatedAt'>>;
+        freeRecipesUsed?: number;
       }>('/api/ai/recipes', {
         method: 'POST',
         body: JSON.stringify({
@@ -186,13 +222,19 @@ export function ChefAiModule({
         }),
       });
 
+      if (typeof res.freeRecipesUsed === 'number') {
+        setLocalFreeUsedFloor((prev) => Math.max(prev, res.freeRecipesUsed as number));
+      }
+
       let firstNewId: string | null = null;
       for (const rec of res.recipes) {
         const id = await saveGeneratedRecipe(profile.uid, rec);
         if (!firstNewId) firstNewId = id;
       }
 
-      await incrementWeeklyRecipeCounter(profile);
+      if (!isFree) {
+        await incrementWeeklyRecipeCounter(profile);
+      }
 
       if (recipes.length === 0) {
         void logAnalyticsEvent({
@@ -210,6 +252,11 @@ export function ChefAiModule({
       }
       setToast(`${res.recipes.length} nova(s) receita(s) criada(s) com cálculo nutricional completo!`);
     } catch (err) {
+      if (err instanceof ApiError && err.code === 'FREE_LIMIT_REACHED') {
+        setLocalFreeUsedFloor(FREE_PLAN_MAX_RECIPES);
+        onOpenFreeLimit();
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Erro ao gerar receitas.';
       setError(msg);
       void logAnalyticsEvent({
@@ -261,7 +308,9 @@ export function ChefAiModule({
   };
 
   const handleAddMissingToShopping = async (recipe: SavedRecipe) => {
-    const missing = recipe.ingredients.filter((i) => !i.inPantry);
+    const missing = recipe.ingredients.filter(
+      (i) => !i.inPantry && !isBasicPantryStaple(i.name),
+    );
     if (missing.length === 0) {
       setToast('Você já tem todos os ingredientes desta receita na despensa!');
       return;
@@ -304,9 +353,60 @@ export function ChefAiModule({
           <p className="text-sm text-[#455750] mt-1">
             {isPremium
               ? 'Geração ampliada ativa · Respeitando suas alergias, despensa e preferências.'
-              : `Você já utilizou ${weeklyUsed} das suas ${config.freeWeeklyRecipes} receitas desta semana no plano Básico (${remainingFree} restante(s)).`}
+              : isBasic
+                ? `Você já utilizou ${weeklyUsed} das suas ${config.freeWeeklyRecipes} receitas desta semana no plano Básico (${remainingBasicWeekly} restante(s)).`
+                : 'Respeitando sua despensa, alergias e preferências alimentares.'}
           </p>
         </div>
+
+        {isFree && (
+          <div
+            className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-4 shrink-0 ${
+              freeRemaining === 0
+                ? 'bg-[#173D32] text-white border-[#173D32]'
+                : freeRemaining === 1
+                  ? 'bg-amber-50 text-amber-950 border-amber-200'
+                  : 'bg-white text-[#173D32] border-[#DCE4DF]'
+            }`}
+          >
+            <div>
+              <p className="text-sm font-bold leading-tight">{freeCounterLabel}</p>
+              <div className="flex items-center gap-1.5 mt-1.5" aria-hidden="true">
+                {Array.from({ length: FREE_PLAN_MAX_RECIPES }).map((_, idx) => {
+                  const usedDot = idx < freeUsed;
+                  return (
+                    <span
+                      key={idx}
+                      className={`h-1.5 w-6 rounded-full ${
+                        freeRemaining === 0
+                          ? 'bg-white/30'
+                          : usedDot
+                            ? 'bg-[#DCE4DF]'
+                            : 'bg-[#173D32]'
+                      }`}
+                    />
+                  );
+                })}
+                <span
+                  className={`text-[11px] font-mono tabular-nums ml-1 ${
+                    freeRemaining === 0 ? 'text-[#C3F28B]' : 'text-[#52635B]'
+                  }`}
+                >
+                  {Math.min(freeUsed, FREE_PLAN_MAX_RECIPES)}/{FREE_PLAN_MAX_RECIPES} usadas
+                </span>
+              </div>
+            </div>
+            {freeRemaining === 0 && (
+              <button
+                type="button"
+                onClick={onOpenFreeLimit}
+                className="px-3.5 py-2 rounded-xl bg-[#C3F28B] text-[#173D32] text-xs font-bold hover:bg-[#B1E872] whitespace-nowrap"
+              >
+                Ver planos
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Generator Controls */}
@@ -446,9 +546,9 @@ export function ChefAiModule({
             <div className="flex items-center justify-between text-xs text-[#52635B] px-1">
               <span>
                 Histórico ({visibleRecipes.length}
-                {!isPremium ? `/${config.freeHistoryLimit} Básico` : ''})
+                {isBasic ? `/${config.freeHistoryLimit} Básico` : ''})
               </span>
-              {!isPremium && recipes.length > config.freeHistoryLimit && (
+              {isBasic && recipes.length > config.freeHistoryLimit && (
                 <button
                   type="button"
                   onClick={() =>
@@ -634,18 +734,24 @@ export function ChefAiModule({
                     </button>
                   </div>
 
-                  {selectedRecipe.missingIngredients.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => handleAddMissingToShopping(selectedRecipe)}
-                      className="px-3.5 py-2 rounded-xl border border-[#173D32] bg-white text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] inline-flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <ShoppingCart className="w-3.5 h-3.5" />
-                      <span>
-                        Enviar {selectedRecipe.missingIngredients.length} faltante(s) para compras
-                      </span>
-                    </button>
-                  )}
+                  {(() => {
+                    const realMissingCount = selectedRecipe.ingredients.filter(
+                      (i) => !i.inPantry && !isBasicPantryStaple(i.name),
+                    ).length;
+                    if (realMissingCount === 0) return null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => handleAddMissingToShopping(selectedRecipe)}
+                        className="px-3.5 py-2 rounded-xl border border-[#173D32] bg-white text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] inline-flex items-center gap-1.5 whitespace-nowrap"
+                      >
+                        <ShoppingCart className="w-3.5 h-3.5" />
+                        <span>
+                          Enviar {realMissingCount} faltante(s) para compras
+                        </span>
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 {/* Module 4 — Nutrition & Cost Analysis */}
@@ -760,6 +866,11 @@ export function ChefAiModule({
                       </span>
                       .
                     </p>
+                    {selectedRecipe.nutritionPerServing.coherenceWarning && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        {selectedRecipe.nutritionPerServing.coherenceWarning}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -770,29 +881,33 @@ export function ChefAiModule({
                       Ingredientes ({displayServings} porções)
                     </h3>
                     <ul className="space-y-2 text-sm">
-                      {selectedRecipe.ingredients.map((ing, i) => (
-                        <li
-                          key={`${ing.name}_${i}`}
-                          className="flex items-start justify-between gap-2 text-[#24342D]"
-                        >
-                          <span className="flex items-start gap-2">
-                            <Check
-                              className={`w-4 h-4 shrink-0 mt-0.5 ${
-                                ing.inPantry ? 'text-[#173D32]' : 'text-amber-600'
-                              }`}
-                            />
-                            <span>
-                              {ing.name}{' '}
-                              <span className="text-xs text-[#52635B]">
-                                ({ing.inPantry ? 'na despensa' : 'faltante'})
+                      {selectedRecipe.ingredients.map((ing, i) => {
+                        const isBasicStaple = isBasicPantryStaple(ing.name);
+                        const isAvailable = ing.inPantry || isBasicStaple;
+                        return (
+                          <li
+                            key={`${ing.name}_${i}`}
+                            className="flex items-start justify-between gap-2 text-[#24342D]"
+                          >
+                            <span className="flex items-start gap-2">
+                              <Check
+                                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                                  isAvailable ? 'text-[#173D32]' : 'text-amber-600'
+                                }`}
+                              />
+                              <span>
+                                {ing.name}{' '}
+                                <span className="text-xs text-[#52635B]">
+                                  ({isBasicStaple ? 'item básico' : ing.inPantry ? 'disponível' : 'faltante'})
+                                </span>
                               </span>
                             </span>
-                          </span>
-                          <span className="font-mono text-xs tabular-nums text-[#52635B] shrink-0">
-                            {Number((ing.quantity * scaleFactor).toFixed(1))} {ing.unit}
-                          </span>
-                        </li>
-                      ))}
+                            <span className="font-mono text-xs tabular-nums text-[#52635B] shrink-0">
+                              {Number((ing.quantity * scaleFactor).toFixed(1))} {ing.unit}
+                            </span>
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
 

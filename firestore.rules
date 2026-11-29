@@ -65,12 +65,12 @@ service cloud.firestore {
         'weeklyBudgetBrl', 'monthlyBudgetBrl',
         'restrictions', 'allergies', 'dislikes', 'favoriteIngredients',
         'onboardingCompleted', 'lgpdConsentAt', 'analyticsConsent',
-        'weeklyRecipesCount', 'weeklyRecipesResetAt', 'createdAt', 'updatedAt'
+        'weeklyRecipesCount', 'weeklyRecipesResetAt', 'freeRecipesUsed', 'createdAt', 'updatedAt'
       ]) &&
       data.uid is string && data.uid == userId && isValidId(data.uid) &&
       data.email is string && data.email.size() <= 254 &&
       data.displayName is string && data.displayName.size() <= 120 &&
-      data.plan in ['free', 'premium'] &&
+      data.plan in ['free', 'basic', 'premium'] &&
       data.role in ['user', 'admin'] &&
       data.subscriptionStatus in ['none', 'active', 'past_due', 'canceled'] &&
       data.subscriptionProvider in ['none', 'stripe', 'mercadopago', 'hotmart'] &&
@@ -92,6 +92,7 @@ service cloud.firestore {
       data.analyticsConsent is bool &&
       data.weeklyRecipesCount is number && data.weeklyRecipesCount >= 0 && data.weeklyRecipesCount <= 1000 &&
       data.weeklyRecipesResetAt is string && data.weeklyRecipesResetAt.size() <= 40 &&
+      (!('freeRecipesUsed' in data) || (data.freeRecipesUsed is number && data.freeRecipesUsed >= 0 && data.freeRecipesUsed <= 1000)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -249,7 +250,7 @@ service cloud.firestore {
         'checkout_started', 'payment_approved', 'subscription_canceled',
         'photo_scan_used', 'meal_plan_generated', 'ai_error'
       ] &&
-      data.plan in ['free', 'premium'] &&
+      data.plan in ['free', 'basic', 'premium'] &&
       data.metadata is string && data.metadata.size() <= 400 &&
       data.createdAt is timestamp;
     }
@@ -292,7 +293,7 @@ service cloud.firestore {
       ]) &&
       data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
       data.buyerName is string && data.buyerName.size() <= 120 &&
-      data.plan in ['free', 'premium'] &&
+      data.plan in ['free', 'basic', 'premium'] &&
       data.status in ['active', 'canceled', 'refunded'] &&
       data.provider in ['hotmart', 'admin'] &&
       data.hotmartOfferCode is string && data.hotmartOfferCode.size() <= 40 &&
@@ -316,7 +317,8 @@ service cloud.firestore {
         incoming().role == 'user' &&
         incoming().subscriptionStatus == 'none' &&
         incoming().subscriptionProvider == 'none' &&
-        incoming().weeklyRecipesCount == 0;
+        incoming().weeklyRecipesCount == 0 &&
+        incoming().freeRecipesUsed == 0;
 
       allow update: if isValidId(userId) && isValidUserProfile(incoming(), userId) &&
         incoming().uid == existing().uid &&
@@ -339,6 +341,13 @@ service cloud.firestore {
                  incoming().weeklyRecipesCount >= existing().weeklyRecipesCount) ||
                 (incoming().weeklyRecipesResetAt != existing().weeklyRecipesResetAt &&
                  incoming().weeklyRecipesCount <= 1)
+              )) ||
+              // Action: Server-enforced monotonic +1 increment of lifetime free recipe counter (cannot decrement or reset)
+              (incoming().diff(existing()).affectedKeys().hasOnly([
+                'freeRecipesUsed', 'updatedAt'
+              ]) && (
+                (!('freeRecipesUsed' in existing()) && incoming().freeRecipesUsed == 1) ||
+                ('freeRecipesUsed' in existing() && incoming().freeRecipesUsed == existing().freeRecipesUsed + 1)
               ))
             )
           )

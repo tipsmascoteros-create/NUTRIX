@@ -4,22 +4,26 @@ import {
   ArrowRight,
   CalendarDays,
   ChefHat,
+  Lock,
   Package,
   ShoppingCart,
   TrendingDown,
   Utensils,
 } from 'lucide-react';
 import { formatBrl, getCurrentIsoWeekKey, getExpiryStatus, getTodayIso } from '../lib/formatters.ts';
-import type {
-  AppConfig,
-  EconomyEntry,
-  NutritionLog,
-  PantryItem,
-  SavedRecipe,
-  ShoppingItem,
-  UserProfile,
-  WeeklyMealPlan,
+import {
+  FREE_PLAN_MAX_INGREDIENTS,
+  FREE_PLAN_MAX_RECIPES,
+  type AppConfig,
+  type EconomyEntry,
+  type NutritionLog,
+  type PantryItem,
+  type SavedRecipe,
+  type ShoppingItem,
+  type UserProfile,
+  type WeeklyMealPlan,
 } from '../types/nutrix.ts';
+import type { LockedFeatureKey } from './UpgradeModal.tsx';
 
 export type WorkspaceTab =
   | 'dashboard'
@@ -41,6 +45,7 @@ interface DashboardHomeProps {
   economyEntries: EconomyEntry[];
   onNavigate: (tab: WorkspaceTab) => void;
   onOpenUpgrade: (reason: string) => void;
+  onOpenFeatureLock: (feature: LockedFeatureKey) => void;
   onQuickCookExpiring: () => void;
 }
 
@@ -55,13 +60,27 @@ export function DashboardHome({
   economyEntries,
   onNavigate,
   onOpenUpgrade,
+  onOpenFeatureLock,
   onQuickCookExpiring,
 }: DashboardHomeProps) {
+  const isFree = profile.plan === 'free';
+  const isBasic = profile.plan === 'basic';
   const isPremium = profile.plan === 'premium';
   const todayIso = getTodayIso();
   const currentWeek = getCurrentIsoWeekKey();
   const weeklyUsed =
     profile.weeklyRecipesResetAt === currentWeek ? profile.weeklyRecipesCount : 0;
+  const freeUsed = profile.freeRecipesUsed ?? 0;
+  const freeRemaining = Math.max(0, FREE_PLAN_MAX_RECIPES - freeUsed);
+  const freeRecipesLabel =
+    freeRemaining >= 3
+      ? 'Você tem 3 receitas grátis'
+      : freeRemaining === 2
+        ? 'Restam 2 receitas grátis'
+        : freeRemaining === 1
+          ? 'Última receita grátis'
+          : 'Você usou suas 3 receitas grátis';
+  const pantryLimit = isFree ? FREE_PLAN_MAX_INGREDIENTS : config.freeMaxIngredients;
 
   const availablePantry = useMemo(
     () => pantry.filter((i) => i.status === 'available' && i.quantity > 0),
@@ -135,7 +154,9 @@ export function DashboardHome({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[#52635B]">
-            Painel inicial · {isPremium ? 'NUTRIX Premium' : 'NUTRIX Básico'} · Objetivo: {profile.goal}
+            Painel inicial ·{' '}
+            {isPremium ? 'NUTRIX Premium' : isBasic ? 'NUTRIX Básico' : 'Plano Grátis'} · Objetivo:{' '}
+            {profile.goal}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#111B17] mt-1">
             Olá, {profile.displayName.split(' ')[0]}
@@ -165,8 +186,46 @@ export function DashboardHome({
         </div>
       </div>
 
+      {/* Free Plan Usage & Conversion Strip */}
+      {isFree && (
+        <div className="bg-[#173D32] text-white rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="space-y-2 max-w-2xl">
+            <p className="text-xs font-medium text-[#C3F28B]">
+              Plano Grátis · {freeRecipesLabel}
+            </p>
+            <p className="text-sm sm:text-base font-medium">
+              Você usou{' '}
+              <span className="font-mono font-bold text-[#C3F28B] tabular-nums">
+                {Math.min(freeUsed, FREE_PLAN_MAX_RECIPES)} de {FREE_PLAN_MAX_RECIPES}
+              </span>{' '}
+              receitas grátis e cadastrou{' '}
+              <span className="font-mono font-bold text-[#C3F28B] tabular-nums">
+                {availablePantry.length} de {FREE_PLAN_MAX_INGREDIENTS}
+              </span>{' '}
+              ingredientes na despensa.
+            </p>
+            <p className="text-xs text-white/80">
+              Continue cozinhando com o que tem em casa a partir de R$ 19/mês (menos de R$ 0,65 por
+              dia) ou libere foto da geladeira, planejador semanal e economia no Premium.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              onOpenUpgrade(
+                'Escolha entre NUTRIX Básico (R$ 19/mês) ou Premium (R$ 37/mês) com garantia incondicional de 7 dias.',
+              )
+            }
+            className="px-5 py-3 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <span>Ver planos</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Basic Plan Usage & Value Conversion Strip */}
-      {!isPremium && (
+      {isBasic && (
         <div className="bg-[#173D32] text-white rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-2 max-w-2xl">
             <p className="text-xs font-medium text-[#C3F28B]">
@@ -244,9 +303,7 @@ export function DashboardHome({
           <p className="font-mono text-2xl font-bold text-[#111B17] tabular-nums mt-2">
             {availablePantry.length}
             {!isPremium && (
-              <span className="text-sm font-normal text-[#52635B]">
-                /{config.freeMaxIngredients}
-              </span>
+              <span className="text-sm font-normal text-[#52635B]">/{pantryLimit}</span>
             )}
           </p>
           <p className="text-xs text-[#52635B] mt-1">
@@ -321,15 +378,19 @@ export function DashboardHome({
             </div>
             <button
               type="button"
-              onClick={() => onNavigate('planner')}
+              onClick={() => (isFree ? onOpenFeatureLock('planner') : onNavigate('planner'))}
               className="text-xs font-semibold text-[#173D32] hover:underline inline-flex items-center gap-1 whitespace-nowrap"
             >
-              <CalendarDays className="w-3.5 h-3.5" />
-              <span>Abrir planejador</span>
+              {isFree ? (
+                <Lock className="w-3.5 h-3.5" />
+              ) : (
+                <CalendarDays className="w-3.5 h-3.5" />
+              )}
+              <span>{isFree ? 'Planejador (Pago)' : 'Abrir planejador'}</span>
             </button>
           </div>
 
-          {todayPlanDay ? (
+          {todayPlanDay && !isFree ? (
             <div className="divide-y divide-[#E5ECE8]">
               {(
                 [
@@ -354,14 +415,17 @@ export function DashboardHome({
           ) : (
             <div className="py-8 text-center space-y-3">
               <p className="text-sm text-[#455750]">
-                Você ainda não montou seu planejamento alimentar desta semana.
+                {isFree
+                  ? 'Organize a semana inteira de refeições e gere sua lista de compras automática nos planos pagos.'
+                  : 'Você ainda não montou seu planejamento alimentar desta semana.'}
               </p>
               <button
                 type="button"
-                onClick={() => onNavigate('planner')}
-                className="px-4 py-2 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23]"
+                onClick={() => (isFree ? onOpenFeatureLock('planner') : onNavigate('planner'))}
+                className="px-4 py-2 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] inline-flex items-center gap-1.5"
               >
-                {isPremium ? 'Gerar semana automática' : 'Conhecer Planejador Semanal'}
+                {isFree && <Lock className="w-3.5 h-3.5 text-[#C3F28B]" />}
+                <span>{isPremium ? 'Gerar semana automática' : 'Conhecer Planejador Semanal'}</span>
               </button>
             </div>
           )}
@@ -427,10 +491,11 @@ export function DashboardHome({
               </h2>
               <button
                 type="button"
-                onClick={() => onNavigate('planner')}
-                className="text-xs font-semibold text-[#173D32] hover:underline whitespace-nowrap"
+                onClick={() => (isFree ? onOpenFeatureLock('planner') : onNavigate('planner'))}
+                className="text-xs font-semibold text-[#173D32] hover:underline whitespace-nowrap inline-flex items-center gap-1"
               >
-                Gerenciar
+                {isFree && <Lock className="w-3 h-3" />}
+                <span>Gerenciar</span>
               </button>
             </div>
 

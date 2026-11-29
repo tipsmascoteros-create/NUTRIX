@@ -1,5 +1,11 @@
 import type { GoogleGenAI } from '@google/genai';
-import { calculateRecipeNutrition, findTacoFood } from '../data/tacoDatabase.js';
+import {
+  calculateRecipeNutrition,
+  estimateIngredientGrams,
+  findTacoFood,
+  isBasicPantryStaple,
+  TACO_FOODS,
+} from '../data/tacoDatabase.js';
 import type {
   EconomyTipResult,
   MealPlanDay,
@@ -195,7 +201,180 @@ function normalizeName(str: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[-_/]/g, ' ')
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasWholeWordPhrase(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false;
+  return new RegExp(`(?:^|\\s)${escapeRegExp(needle)}(?:\\s|$)`).test(haystack);
+}
+
+function singularizePtWord(word: string): string {
+  if (word.length <= 3) return word;
+  if (word.endsWith('oes')) return `${word.slice(0, -3)}ao`;
+  if (word.endsWith('aes')) return `${word.slice(0, -3)}ao`;
+  if (word.endsWith('is') && word.length > 4) return `${word.slice(0, -2)}l`;
+  if (word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+  return word;
+}
+
+function normalizeForMatch(str: string): string {
+  const norm = normalizeName(str);
+  return norm
+    .split(' ')
+    .filter(Boolean)
+    .map(singularizePtWord)
+    .join(' ');
+}
+
+function ingredientMatchesCandidate(ingName: string, candidateName: string): boolean {
+  const a = normalizeForMatch(ingName);
+  const b = normalizeForMatch(candidateName);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (b.length >= 3 && hasWholeWordPhrase(a, b)) return true;
+  if (a.length >= 3 && hasWholeWordPhrase(b, a)) return true;
+
+  // Match via canonical TACO key when both resolve to the same food (e.g., "Peito de frango" vs "Frango")
+  const tacoA = findTacoFood(ingName);
+  const tacoB = findTacoFood(candidateName);
+  if (tacoA && tacoB && tacoA.key === tacoB.key) return true;
+  return false;
+}
+
+const PROMPT_STOPWORDS = new Set([
+  'tenho',
+  'com',
+  'para',
+  'pra',
+  'quero',
+  'fazer',
+  'faca',
+  'faça',
+  'crie',
+  'criar',
+  'receita',
+  'receitas',
+  'almoco',
+  'jantar',
+  'cafe',
+  'lanche',
+  'pratico',
+  'pratica',
+  'rapido',
+  'rapida',
+  'saudavel',
+  'economico',
+  'economica',
+  'simples',
+  'algo',
+  'coisa',
+  'usar',
+  'usando',
+  'aproveitar',
+  'sobrando',
+  'casa',
+  'geladeira',
+  'despensa',
+  'hoje',
+  'agora',
+  'minha',
+  'meu',
+  'meus',
+  'minhas',
+  'uma',
+  'uns',
+  'umas',
+  'porcao',
+  'porcoes',
+  'pessoa',
+  'pessoas',
+  'minutos',
+  'minuto',
+  'proteina',
+  'proteinas',
+  'calorias',
+  'pouco',
+  'poucos',
+  'bastante',
+  'muito',
+  'bem',
+  'mais',
+  'menos',
+  'que',
+  'dos',
+  'das',
+  'nos',
+  'nas',
+  'aqui',
+  'apenas',
+  'somente',
+  'so',
+]);
+
+/**
+ * Extracts ingredients that the user explicitly said they have in the Chef prompt
+ * (e.g. "Tenho frango, arroz, ovos, tomate e cenoura"), ignoring negated clauses
+ * like "sem lactose", "não tenho cebola", "não gosto de coentro".
+ */
+export function extractPromptMentionedIngredients(customPrompt?: string): string[] {
+  if (!customPrompt || !customPrompt.trim()) return [];
+
+  // Strip negated segments first so "não tenho alho" or "sem queijo" are NOT treated as available
+  const rawNorm = normalizeName(customPrompt);
+  const withoutNegations = rawNorm
+    .replace(/\b(?:sem|nao tenho|nao quero|nao gosto de|nao gosto|alergia a|alergico a|evitar|tirar)\s+[a-z0-9]+(?:\s+de\s+[a-z0-9]+)?/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!withoutNegations) return [];
+
+  const mentioned = new Set<string>();
+  const singularPrompt = normalizeForMatch(withoutNegations);
+
+  // 1. Check all known TACO foods & aliases mentioned in the prompt
+  for (const food of TACO_FOODS) {
+    if (food.key === 'agua' || food.key === 'sal') continue;
+    const candidates = [food.name, ...food.aliases];
+    for (const alias of candidates) {
+      const normAlias = normalizeForMatch(alias);
+      if (normAlias.length >= 3 && hasWholeWordPhrase(singularPrompt, normAlias)) {
+        mentioned.add(food.name);
+        mentioned.add(alias);
+        break;
+      }
+    }
+  }
+
+  // 2. Also parse comma / "e" lists after "tenho ..." / "com ..." / "usando ..." for custom items not in TACO
+  const clauseRegex = /\b(?:tenho|com|usando|usar|aproveitar|sobrando|aqui tem)\s+([^.!?]+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = clauseRegex.exec(withoutNegations)) !== null) {
+    const segment = match[1] || '';
+    // Stop segment before a new intent verb ("quero ...", "para ...", "que ...")
+    const trimmedSegment = segment.split(/\b(?:quero|preciso|para|pra|faz|fazer|crie|que)\b/)[0] || '';
+    const pieces = trimmedSegment
+      .split(/,|;|\be\b|\bmais\b/)
+      .map((p) => p.replace(/^\d+\s*(?:g|kg|ml|l|un|unidades?)?\s*(?:de\s+)?/, '').trim())
+      .filter((p) => p.length >= 3);
+
+    for (const piece of pieces) {
+      const words = piece.split(' ').filter((w) => w.length >= 2 && !PROMPT_STOPWORDS.has(w));
+      if (words.length >= 1 && words.length <= 4) {
+        mentioned.add(words.join(' '));
+      }
+    }
+  }
+
+  return Array.from(mentioned);
 }
 
 function parseModelJson<T>(raw: string | undefined, fallback: string): T {
@@ -211,41 +390,52 @@ function computeIngredientCostFromUserPantry(
   ingName: string,
   gramsEstimate: number,
   pantryItems: PantryItem[],
+  promptMentionedIngredients: string[] = [],
 ): { inPantry: boolean; estimatedCostBrl: number; priceSource: 'user' | 'none' } {
-  const normIng = normalizeName(ingName);
+  // Basic staples (água, sal, pimenta) are always considered available and never missing
+  if (isBasicPantryStaple(ingName)) {
+    return { inPantry: true, estimatedCostBrl: 0, priceSource: 'none' };
+  }
+
   const matchedPantry = pantryItems.find((p) => {
     if (p.status !== 'available' || p.quantity <= 0) return false;
-    const normP = normalizeName(p.name);
-    return normP.includes(normIng) || normIng.includes(normP);
+    return ingredientMatchesCandidate(ingName, p.name);
   });
 
-  if (!matchedPantry) {
-    return { inPantry: false, estimatedCostBrl: 0, priceSource: 'none' };
-  }
+  if (matchedPantry) {
+    if (matchedPantry.purchasePriceBrl > 0) {
+      const unitQty = Math.max(1, matchedPantry.priceUnitQty || matchedPantry.quantity || 1);
+      let totalGramsBought = unitQty;
+      if (matchedPantry.unit === 'kg' || matchedPantry.unit === 'L') {
+        totalGramsBought = unitQty * 1000;
+      } else if (matchedPantry.unit === 'un') {
+        const taco = findTacoFood(matchedPantry.name);
+        totalGramsBought = unitQty * (taco?.defaultGramsPerUnit ?? 100);
+      } else if (matchedPantry.unit === 'pacote') {
+        totalGramsBought = unitQty * 500;
+      } else if (matchedPantry.unit === 'colher') {
+        totalGramsBought = unitQty * 15;
+      } else if (matchedPantry.unit === 'xicara') {
+        totalGramsBought = unitQty * 160;
+      }
 
-  if (matchedPantry.purchasePriceBrl > 0) {
-    // Convert pantry purchase unit quantity to approximate grams for proportional cost
-    const unitQty = Math.max(1, matchedPantry.priceUnitQty || matchedPantry.quantity || 1);
-    let totalGramsBought = unitQty;
-    if (matchedPantry.unit === 'kg' || matchedPantry.unit === 'L') {
-      totalGramsBought = unitQty * 1000;
-    } else if (matchedPantry.unit === 'un') {
-      const taco = findTacoFood(matchedPantry.name);
-      totalGramsBought = unitQty * (taco?.defaultGramsPerUnit ?? 100);
-    } else if (matchedPantry.unit === 'pacote') {
-      totalGramsBought = unitQty * 500;
-    } else if (matchedPantry.unit === 'colher') {
-      totalGramsBought = unitQty * 15;
-    } else if (matchedPantry.unit === 'xicara') {
-      totalGramsBought = unitQty * 160;
+      const ratio = Math.min(1, Math.max(0.02, gramsEstimate / Math.max(1, totalGramsBought)));
+      const proportionalCost = Number((matchedPantry.purchasePriceBrl * ratio).toFixed(2));
+      return { inPantry: true, estimatedCostBrl: proportionalCost, priceSource: 'user' };
     }
 
-    const ratio = Math.min(1, Math.max(0.02, gramsEstimate / Math.max(1, totalGramsBought)));
-    const proportionalCost = Number((matchedPantry.purchasePriceBrl * ratio).toFixed(2));
-    return { inPantry: true, estimatedCostBrl: proportionalCost, priceSource: 'user' };
+    return { inPantry: true, estimatedCostBrl: 0, priceSource: 'none' };
   }
 
-  return { inPantry: true, estimatedCostBrl: 0, priceSource: 'none' };
+  // Ingredients explicitly typed by the user in the Chef prompt ("Tenho frango...") are available
+  const mentionedInPrompt = promptMentionedIngredients.some((mentioned) =>
+    ingredientMatchesCandidate(ingName, mentioned),
+  );
+  if (mentionedInPrompt) {
+    return { inPantry: true, estimatedCostBrl: 0, priceSource: 'none' };
+  }
+
+  return { inPantry: false, estimatedCostBrl: 0, priceSource: 'none' };
 }
 
 function chooseImageKey(title: string, tags: string[]): RecipeImageKey {
@@ -301,16 +491,19 @@ export class GeminiAIProvider implements NutrixAIProvider {
 
     const recipeCount = Math.min(3, Math.max(1, input.count ?? 2));
 
+    const promptMentioned = extractPromptMentionedIngredients(input.customPrompt);
+    const promptMentionedSummary = promptMentioned.slice(0, 12).join(', ');
+
     const prompt = `
 Você é o Chef do NUTRIX, uma plataforma brasileira de organização alimentar.
 Gere exatamente ${recipeCount} receitas práticas, saborosas e adaptadas à culinária brasileira cotidiana.
 
 CONTEXTO DO USUÁRIO:
 - Ingredientes disponíveis na despensa: ${pantrySummary || 'Nenhum ingrediente cadastrado (sugira receitas brasileiras práticas com ingredientes acessíveis)'}
-- Alimentos próximos do vencimento (priorizar se possível): ${expiringItems.join(', ') || 'Nenhum'}
+${promptMentionedSummary ? `- Ingredientes informados agora pelo usuário no pedido (CONSIDERE DISPONÍVEIS): ${promptMentionedSummary}\n` : ''}- Alimentos próximos do vencimento (priorizar se possível): ${expiringItems.join(', ') || 'Nenhum'}
 - Número de porções desejado: ${input.servings}
 - Tempo máximo de preparo: ${input.maxPrepTimeMin ? `${input.maxPrepTimeMin} minutos` : 'Flexível'}
-- Usar SOMENTE ingredientes disponíveis: ${input.onlyAvailableIngredients ? 'SIM (permita apenas sal, água e temperos básicos se indispensável)' : 'Priorizar os disponíveis, mas pode sugerir poucos complementos claramente listados'}
+- Usar SOMENTE ingredientes disponíveis: ${input.onlyAvailableIngredients ? 'SIM (permita apenas sal, água, pimenta e temperos básicos se indispensável)' : 'Priorizar os disponíveis, mas pode sugerir poucos complementos claramente listados'}
 - Priorizar aproveitamento de vencimento: ${input.prioritizeExpiring ? 'SIM' : 'Normal'}
 - Filtros selecionados: ${input.filters.join(', ') || 'Nenhum'}
 - Pedido específico do usuário: ${input.customPrompt || 'Sem pedido extra'}
@@ -324,7 +517,7 @@ CONTEXTO DO USUÁRIO:
 
 REGRAS OBRIGATÓRIAS:
 1. Escreva tudo em Português do Brasil (PT-BR) natural, direto e objetivo (descrição curta de 1-2 frases e de 4 a 7 passos claros).
-2. Para CADA ingrediente, informe "gramsEstimate" realista em gramas correspondente à quantidade total na receita.
+2. Para CADA ingrediente, informe "gramsEstimate" realista em gramas correspondente à quantidade total na receita (ex: 1 cenoura = 80g, 1 tomate = 100g, 1 cebola = 90g, 1 ovo = 50g, 1 batata = 150g).
 3. Não invente preços de supermercado nem promessas médicas.
 4. Use unidades brasileiras (g, kg, ml, un, colher de sopa, xícara).
 5. Inclua até 3 substituições econômicas reais e até 3 sugestões de acompanhamento.
@@ -390,13 +583,21 @@ REGRAS OBRIGATÓRIAS:
     return parsed.slice(0, 3).map((rec) => {
       const servings = Math.max(1, Math.min(24, Number(input.servings) || 2));
       const enrichedIngredients: RecipeIngredient[] = (rec.ingredients || []).slice(0, 30).map((ing) => {
-        const grams = Math.max(1, Math.round(Number(ing.gramsEstimate) || 50));
-        const costInfo = computeIngredientCostFromUserPantry(ing.name, grams, availablePantry);
-        const taco = findTacoFood(ing.name);
+        const cleanName = String(ing.name || '').slice(0, 100);
+        const qty = Number(ing.quantity) || 1;
+        const unit = String(ing.unit || 'g').slice(0, 20);
+        const taco = findTacoFood(cleanName);
+        const grams = estimateIngredientGrams(cleanName, qty, unit, Number(ing.gramsEstimate), taco);
+        const costInfo = computeIngredientCostFromUserPantry(
+          cleanName,
+          grams,
+          availablePantry,
+          promptMentioned,
+        );
         return {
-          name: String(ing.name).slice(0, 100),
-          quantity: Number(ing.quantity) || 1,
-          unit: String(ing.unit || 'g').slice(0, 20),
+          name: cleanName,
+          quantity: qty,
+          unit,
           gramsEstimate: grams,
           inPantry: costInfo.inPantry,
           estimatedCostBrl: costInfo.estimatedCostBrl,
@@ -406,7 +607,7 @@ REGRAS OBRIGATÓRIAS:
       });
 
       const missingIngredients = enrichedIngredients
-        .filter((i) => !i.inPantry)
+        .filter((i) => !i.inPantry && !isBasicPantryStaple(i.name))
         .map((i) => `${i.name} (${i.quantity} ${i.unit})`)
         .slice(0, 15);
 
@@ -567,6 +768,7 @@ REGRAS DE PRECISÃO:
     const { ai, ThinkingLevel, Type } = await this.getClient();
     const available = input.pantryItems
       .filter((p) => p.status === 'available' && p.quantity > 0)
+      .slice(0, 40)
       .map((p) => `${p.name} (${p.quantity} ${p.unit}${p.expiryDate ? `, vence ${p.expiryDate}` : ''})`)
       .join(', ');
 
@@ -590,72 +792,139 @@ REGRAS DE PRECISÃO:
       required: ['title', 'prepTimeMin', 'ingredientsList'],
     };
 
-    const response = await callWithFallback((model, useMinimal) =>
-      ai.models.generateContent({
-        model,
-        contents: `Monte um planejamento alimentar semanal brasileiro completo (Segunda a Domingo) para ${input.servings} pessoa(s).
-Despensa atual: ${available || 'Despensa vazia — use alimentos brasileiros acessíveis do dia a dia'}.
+    const daySchema = {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          dayKey: { type: Type.STRING },
+          dayLabel: { type: Type.STRING },
+          breakfast: slotSchema,
+          lunch: slotSchema,
+          snack: slotSchema,
+          dinner: slotSchema,
+        },
+        required: ['dayKey', 'dayLabel', 'breakfast', 'lunch', 'snack', 'dinner'],
+      },
+    };
+
+    type RawSlot = {
+      title: string;
+      prepTimeMin: number;
+      ingredientsList: Array<{ name: string; gramsEstimate: number }>;
+    };
+    type RawDay = {
+      dayKey: string;
+      dayLabel: string;
+      breakfast: RawSlot;
+      lunch: RawSlot;
+      snack: RawSlot;
+      dinner: RawSlot;
+    };
+
+    // Split the 7 days into 3 parallel calls so each call finishes in <20s (safe for Vercel 60s limit)
+    const batches: Array<{
+      days: Array<{ dayKey: string; dayLabel: string }>;
+      focus: string;
+    }> = [
+      {
+        days: [
+          { dayKey: 'day_1', dayLabel: 'Segunda' },
+          { dayKey: 'day_2', dayLabel: 'Terça' },
+        ],
+        focus: 'Início de semana prático: priorize ingredientes próximos do vencimento e preparos rápidos.',
+      },
+      {
+        days: [
+          { dayKey: 'day_3', dayLabel: 'Quarta' },
+          { dayKey: 'day_4', dayLabel: 'Quinta' },
+        ],
+        focus: 'Meio de semana variado: alterne proteínas e bases culinárias sem repetir os pratos de Segunda/Terça.',
+      },
+      {
+        days: [
+          { dayKey: 'day_5', dayLabel: 'Sexta' },
+          { dayKey: 'day_6', dayLabel: 'Sábado' },
+          { dayKey: 'day_7', dayLabel: 'Domingo' },
+        ],
+        focus: 'Fim de semana equilibrado e econômico: refeições saborosas, lanches caseiros e aproveitamento total da despensa.',
+      },
+    ];
+
+    const sharedContext = `Despensa atual: ${available || 'Despensa vazia — use alimentos brasileiros acessíveis do dia a dia'}.
 Objetivo: ${input.profile.goal || 'Comer de maneira mais equilibrada'}.
 Restrições: ${(input.profile.restrictions || []).join(', ') || 'Nenhuma'}.
 Alergias (NUNCA incluir): ${(input.profile.allergies || []).join(', ') || 'Nenhuma'}.
 Alimentos que não gosta: ${(input.profile.dislikes || []).join(', ') || 'Nenhum'}.
-Orçamento semanal: ${input.profile.weeklyBudgetBrl ? `R$ ${input.profile.weeklyBudgetBrl}` : 'Econômico'}.
+Orçamento semanal: ${input.profile.weeklyBudgetBrl ? `R$ ${input.profile.weeklyBudgetBrl}` : 'Econômico'}.`;
 
-Priorize aproveitar os alimentos da despensa e reaproveitar bases culinárias ao longo da semana para economizar tempo e dinheiro.
-Informe os principais ingredientes com peso estimado em gramas por porção em cada refeição.`,
-        config: {
-          thinkingConfig: {
-            thinkingLevel: useMinimal ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
-          },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                dayKey: { type: Type.STRING },
-                dayLabel: { type: Type.STRING },
-                breakfast: slotSchema,
-                lunch: slotSchema,
-                snack: slotSchema,
-                dinner: slotSchema,
+    const batchResults = await Promise.all(
+      batches.map(async (batch) => {
+        const daySpec = batch.days.map((d) => `${d.dayLabel} (dayKey: "${d.dayKey}")`).join(', ');
+        const response = await callWithFallback((model, useMinimal) =>
+          ai.models.generateContent({
+            model,
+            contents: `Monte APENAS os dias ${daySpec} de um planejamento alimentar brasileiro para ${input.servings} pessoa(s).
+${sharedContext}
+Diretriz destes dias: ${batch.focus}
+
+REGRAS OBRIGATÓRIAS:
+1. Retorne exatamente ${batch.days.length} objetos na ordem pedida (${daySpec}).
+2. Para cada refeição, informe de 2 a 6 ingredientes principais com peso realista em gramas POR PORÇÃO (ex: Peito de frango 150g, Arroz cozido 120g, Bolo de cenoura 70g, Milho de pipoca 40g).
+3. Não liste água, sal ou pimenta como ingredientes principais; use nomes claros de alimentos brasileiros.`,
+            config: {
+              thinkingConfig: {
+                thinkingLevel: useMinimal ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
               },
-              required: ['dayKey', 'dayLabel', 'breakfast', 'lunch', 'snack', 'dinner'],
+              responseMimeType: 'application/json',
+              responseSchema: daySchema,
             },
-          },
-        },
+          }),
+        );
+
+        const parsedBatch = parseModelJson<RawDay[]>(response.text, '[]');
+        return batch.days.map((expected, idx) => {
+          const found =
+            parsedBatch.find((d) => d.dayKey === expected.dayKey) ||
+            parsedBatch[idx];
+          return {
+            dayKey: expected.dayKey,
+            dayLabel: expected.dayLabel,
+            breakfast: found?.breakfast || { title: 'Café da manhã equilibrado', prepTimeMin: 10, ingredientsList: [] },
+            lunch: found?.lunch || { title: 'Almoço caseiro equilibrado', prepTimeMin: 25, ingredientsList: [] },
+            snack: found?.snack || { title: 'Lanche prático', prepTimeMin: 5, ingredientsList: [] },
+            dinner: found?.dinner || { title: 'Jantar leve e nutritivo', prepTimeMin: 20, ingredientsList: [] },
+          };
+        });
       }),
     );
 
-    const rawDays = parseModelJson<Array<{
-      dayKey: string;
-      dayLabel: string;
-      breakfast: { title: string; prepTimeMin: number; ingredientsList: Array<{ name: string; gramsEstimate: number }> };
-      lunch: { title: string; prepTimeMin: number; ingredientsList: Array<{ name: string; gramsEstimate: number }> };
-      snack: { title: string; prepTimeMin: number; ingredientsList: Array<{ name: string; gramsEstimate: number }> };
-      dinner: { title: string; prepTimeMin: number; ingredientsList: Array<{ name: string; gramsEstimate: number }> };
-    }>>(response.text, '[]');
+    const rawDays: RawDay[] = batchResults.flat();
 
     const availablePantry = input.pantryItems.filter((i) => i.status === 'available');
     let totalCost = 0;
 
-    const enrichSlot = (slot: {
-      title: string;
-      prepTimeMin: number;
-      ingredientsList: Array<{ name: string; gramsEstimate: number }>;
-    }) => {
+    const enrichSlot = (slot: RawSlot) => {
       const ings: RecipeIngredient[] = (slot.ingredientsList || []).map((i) => {
-        const grams = Math.max(10, Number(i.gramsEstimate) || 80);
-        const cost = computeIngredientCostFromUserPantry(i.name, grams * input.servings, availablePantry);
+        const cleanName = String(i.name || '').slice(0, 100);
+        const taco = findTacoFood(cleanName);
+        const grams = estimateIngredientGrams(
+          cleanName,
+          Math.max(1, Number(i.gramsEstimate) || taco?.defaultGramsPerUnit || 80),
+          'g',
+          Number(i.gramsEstimate),
+          taco,
+        );
+        const cost = computeIngredientCostFromUserPantry(cleanName, grams * input.servings, availablePantry);
         return {
-          name: i.name,
+          name: cleanName,
           quantity: grams,
           unit: 'g',
           gramsEstimate: grams,
           inPantry: cost.inPantry,
           estimatedCostBrl: cost.estimatedCostBrl,
           priceSource: cost.priceSource,
-          tacoMatched: Boolean(findTacoFood(i.name)),
+          tacoMatched: Boolean(taco),
         };
       });
       const { perServing } = calculateRecipeNutrition(ings, 1);
@@ -670,7 +939,10 @@ Informe os principais ingredientes com peso estimado em gramas por porção em c
         fatG: perServing.fatG,
         estimatedCostBrl: slotCost,
         prepTimeMin: Math.max(5, Math.min(120, Math.round(Number(slot.prepTimeMin) || 20))),
-        ingredientsList: ings.map((i) => i.name).slice(0, 8),
+        ingredientsList: ings
+          .filter((i) => !isBasicPantryStaple(i.name))
+          .map((i) => i.name)
+          .slice(0, 8),
       };
     };
 

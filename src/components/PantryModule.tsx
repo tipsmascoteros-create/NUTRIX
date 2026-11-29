@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   Check,
   Edit3,
+  Lock,
   Plus,
   Search,
   Trash2,
@@ -15,11 +16,15 @@ import { formatBrl, getExpiryStatus, getTodayIso } from '../lib/formatters.ts';
 import {
   addEconomyEntry,
   addPantryItem,
+  consolidateDuplicatePantryItems,
   deletePantryItem,
+  findMatchingPantryDuplicate,
+  getPantryMergeKey,
   logAnalyticsEvent,
   updatePantryItem,
 } from '../lib/nutrixService.ts';
 import {
+  FREE_PLAN_MAX_INGREDIENTS,
   PANTRY_CATEGORY_LABELS,
   STORAGE_LOCATION_LABELS,
   type AppConfig,
@@ -30,12 +35,14 @@ import {
   type StorageLocation,
   type UserProfile,
 } from '../types/nutrix.ts';
+import type { LockedFeatureKey } from './UpgradeModal.tsx';
 
 interface PantryModuleProps {
   profile: UserProfile;
   config: AppConfig;
   pantry: PantryItem[];
   onOpenUpgrade: (reason: string) => void;
+  onOpenFeatureLock: (feature: LockedFeatureKey) => void;
 }
 
 const CATEGORIES = Object.keys(PANTRY_CATEGORY_LABELS) as PantryCategory[];
@@ -47,13 +54,20 @@ export function PantryModule({
   config,
   pantry,
   onOpenUpgrade,
+  onOpenFeatureLock,
 }: PantryModuleProps) {
+  const isFree = profile.plan === 'free';
   const isPremium = profile.plan === 'premium';
+  const maxIngredients = isPremium
+    ? Number.POSITIVE_INFINITY
+    : isFree
+      ? FREE_PLAN_MAX_INGREDIENTS
+      : config.freeMaxIngredients;
   const activeItems = useMemo(
     () => pantry.filter((i) => i.status === 'available' && i.quantity > 0),
     [pantry],
   );
-  const reachedFreeLimit = !isPremium && activeItems.length >= config.freeMaxIngredients;
+  const reachedIngredientLimit = !isPremium && activeItems.length >= maxIngredients;
 
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -80,6 +94,37 @@ export function PantryModule({
   const [scanResults, setScanResults] = useState<RecognizedIngredient[] | null>(null);
   const [scanSafetyNote, setScanSafetyNote] = useState('');
   const [scanError, setScanError] = useState('');
+
+  // Auto-unify existing duplicate pantry items (same normalized name & storage location)
+  const lastConsolidatedSigRef = useRef<string>('');
+  useEffect(() => {
+    const keyCounts = new Map<string, string[]>();
+    for (const item of activeItems) {
+      const key = getPantryMergeKey(item.name, item.storageLocation);
+      const ids = keyCounts.get(key) || [];
+      ids.push(item.id);
+      keyCounts.set(key, ids);
+    }
+    const dupIds = Array.from(keyCounts.values())
+      .filter((ids) => ids.length > 1)
+      .flat()
+      .sort()
+      .join(',');
+    if (!dupIds || dupIds === lastConsolidatedSigRef.current) return;
+    lastConsolidatedSigRef.current = dupIds;
+
+    void consolidateDuplicatePantryItems(profile.uid, activeItems)
+      .then((mergedCount) => {
+        if (mergedCount > 0) {
+          setFeedback(
+            `${mergedCount} item(ns) duplicado(s) no mesmo local foram unificados automaticamente.`,
+          );
+        }
+      })
+      .catch((err) => {
+        console.warn('Auto pantry consolidation skipped:', err);
+      });
+  }, [activeItems, profile.uid]);
 
   const suggestions = useMemo(() => {
     if (!name.trim() || name.trim().length < 2) return [];
@@ -138,16 +183,22 @@ export function PantryModule({
       setError('Informe o nome do ingrediente.');
       return;
     }
-    if (!editingItem && reachedFreeLimit) {
+    const existingDuplicate = !editingItem
+      ? findMatchingPantryDuplicate(name.trim(), storageLocation, activeItems)
+      : undefined;
+
+    if (!editingItem && !existingDuplicate && reachedIngredientLimit) {
       void logAnalyticsEvent({
         userId: profile.uid,
         eventName: 'free_limit_reached',
         plan: profile.plan,
-        metadata: 'pantry_10_limit',
+        metadata: isFree ? 'pantry_free_10_limit' : 'pantry_basic_limit',
         analyticsConsent: profile.analyticsConsent,
       });
       onOpenUpgrade(
-        `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes ativos do NUTRIX Básico. No NUTRIX Premium sua despensa e geladeira são ilimitadas com alertas de validade.`,
+        isFree
+          ? `Você atingiu o limite de ${FREE_PLAN_MAX_INGREDIENTS} ingredientes ativos do Plano Grátis. Assine o NUTRIX Básico (30 ingredientes) ou Premium (despensa ilimitada) para continuar.`
+          : `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes ativos do NUTRIX Básico. No NUTRIX Premium sua despensa e geladeira são ilimitadas com alertas de validade.`,
       );
       return;
     }
@@ -210,7 +261,11 @@ export function PantryModule({
             analyticsConsent: profile.analyticsConsent,
           });
         }
-        setFeedback(`"${name.trim()}" adicionado à sua despensa.`);
+        setFeedback(
+          existingDuplicate
+            ? `Quantidade de "${name.trim()}" somada ao item já existente em ${STORAGE_LOCATION_LABELS[storageLocation]}.`
+            : `"${name.trim()}" adicionado à sua despensa.`,
+        );
       }
 
       resetForm();
@@ -257,6 +312,10 @@ export function PantryModule({
 
   // Module 2 — Photo Recognition Handler
   const handleTriggerPhotoScan = () => {
+    if (isFree) {
+      onOpenFeatureLock('photo');
+      return;
+    }
     if (!isPremium) {
       void logAnalyticsEvent({
         userId: profile.uid,
@@ -371,7 +430,9 @@ export function PantryModule({
           <p className="text-sm text-[#455750] mt-1">
             {isPremium
               ? `${activeItems.length} ingrediente(s) ativo(s) · Controle ilimitado com alertas de validade`
-              : `${activeItems.length} de ${config.freeMaxIngredients} ingredientes ativos no plano Básico`}
+              : isFree
+                ? `${activeItems.length} de ${FREE_PLAN_MAX_INGREDIENTS} ingredientes ativos no Plano Grátis`
+                : `${activeItems.length} de ${config.freeMaxIngredients} ingredientes ativos no plano Básico`}
           </p>
         </div>
 
@@ -388,24 +449,32 @@ export function PantryModule({
             type="button"
             disabled={scanning}
             onClick={handleTriggerPhotoScan}
-            className="px-4 py-2.5 rounded-xl border border-[#173D32] bg-white text-[#173D32] text-sm font-semibold hover:bg-[#F5F7F5] transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+            className={`px-4 py-2.5 rounded-xl border text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap ${
+              isFree
+                ? 'border-[#DCE4DF] bg-[#F5F7F5] text-[#455750] hover:border-[#173D32] hover:text-[#173D32]'
+                : 'border-[#173D32] bg-white text-[#173D32] hover:bg-[#F5F7F5]'
+            }`}
           >
-            <Camera className="w-4 h-4" />
+            {isFree ? <Lock className="w-4 h-4 text-[#173D32]" /> : <Camera className="w-4 h-4" />}
             <span>
               {scanning
                 ? 'Analisando foto...'
                 : isPremium
-                  ? 'Reconhecer por foto'
-                  : 'Reconhecer por foto (Premium)'}
+                  ? 'Foto da geladeira'
+                  : isFree
+                    ? 'Foto da geladeira'
+                    : 'Foto da geladeira (Premium)'}
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => {
-              if (reachedFreeLimit) {
+              if (reachedIngredientLimit) {
                 onOpenUpgrade(
-                  `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes do plano Básico. Desbloqueie despensa ilimitada no NUTRIX Premium.`,
+                  isFree
+                    ? `Você atingiu o limite de ${FREE_PLAN_MAX_INGREDIENTS} ingredientes do Plano Grátis. Assine o Básico (30 ingredientes) ou Premium (despensa ilimitada).`
+                    : `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes do plano Básico. Desbloqueie despensa ilimitada no NUTRIX Premium.`,
                 );
                 return;
               }

@@ -1,84 +1,219 @@
 import { useState } from 'react';
-import { Check, ShieldAlert } from 'lucide-react';
-import { updateUserProfileFields } from '../lib/nutrixService.ts';
-import { NUTRITION_GOALS, type UserProfile } from '../types/nutrix.ts';
+import { ArrowRight, Check, ChefHat, Plus, X } from 'lucide-react';
+import { findTacoFood } from '../data/tacoDatabase.ts';
+import { ApiError, apiFetch } from '../lib/apiClient.ts';
+import {
+  addPantryItem,
+  logAnalyticsEvent,
+  saveGeneratedRecipe,
+  updateUserProfileFields,
+} from '../lib/nutrixService.ts';
+import type { PantryItem, SavedRecipe, UserProfile } from '../types/nutrix.ts';
 
 interface OnboardingModalProps {
   profile: UserProfile;
-  onComplete: () => void;
+  onComplete: (result?: { openChefWithRecipeId?: string }) => void;
 }
 
-const COMMON_RESTRICTIONS = [
-  'Sem lactose',
-  'Sem glúten',
-  'Vegetariano',
-  'Vegano',
-  'Baixo sódio',
-  'Sem carne suína',
+const POPULAR_INGREDIENTS = [
+  'Peito de frango',
+  'Ovo',
+  'Arroz',
+  'Feijão',
+  'Tomate',
+  'Cenoura',
+  'Batata',
+  'Queijo',
+  'Macarrão',
+  'Banana',
+  'Cebola',
+  'Carne moída',
 ];
 
-const COMMON_ALLERGIES = [
-  'Amendoim',
-  'Castanhas',
-  'Leite / Proteína do leite',
-  'Ovos',
-  'Frutos do mar / Camarão',
-  'Soja',
-  'Trigo',
-];
+const QUICK_RESTRICTIONS = ['Sem lactose', 'Sem glúten', 'Vegetariano'];
 
 export function OnboardingModal({ profile, onComplete }: OnboardingModalProps) {
-  const [step, setStep] = useState(1);
-  const [displayName, setDisplayName] = useState(profile.displayName || '');
-  const [age, setAge] = useState(profile.age ? String(profile.age) : '');
-  const [heightCm, setHeightCm] = useState(profile.heightCm ? String(profile.heightCm) : '');
-  const [weightKg, setWeightKg] = useState(profile.weightKg ? String(profile.weightKg) : '');
-  const [goal, setGoal] = useState(profile.goal || NUTRITION_GOALS[0]);
-  const [activityLevel, setActivityLevel] = useState(profile.activityLevel || 'Moderado');
-  const [mealsPerDay, setMealsPerDay] = useState(profile.mealsPerDay || 4);
-  const [weeklyBudgetBrl, setWeeklyBudgetBrl] = useState(String(profile.weeklyBudgetBrl || 200));
+  const [selectedIngredients, setSelectedIngredients] = useState<string[]>([]);
+  const [customInput, setCustomInput] = useState('');
   const [restrictions, setRestrictions] = useState<string[]>(profile.restrictions || []);
-  const [allergies, setAllergies] = useState<string[]>(profile.allergies || []);
-  const [dislikesText, setDislikesText] = useState((profile.dislikes || []).join(', '));
-  const [saving, setSaving] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const toggleItem = (list: string[], setter: (v: string[]) => void, value: string) => {
-    setter(list.includes(value) ? list.filter((i) => i !== value) : [...list, value]);
+  const firstName = (profile.displayName || 'Chef').split(' ')[0];
+
+  const toggleIngredient = (name: string) => {
+    setError('');
+    setSelectedIngredients((prev) => {
+      if (prev.includes(name)) return prev.filter((item) => item !== name);
+      if (prev.length >= 10) return prev;
+      return [...prev, name];
+    });
   };
 
-  const handleFinish = async () => {
-    setSaving(true);
+  const handleAddCustom = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleaned = customInput.trim();
+    if (!cleaned) return;
+    setError('');
+    if (!selectedIngredients.some((i) => i.toLowerCase() === cleaned.toLowerCase())) {
+      if (selectedIngredients.length >= 10) {
+        setError('Você pode começar com até 10 ingredientes.');
+        return;
+      }
+      setSelectedIngredients((prev) => [...prev, cleaned]);
+    }
+    setCustomInput('');
+  };
+
+  const toggleRestriction = (value: string) => {
+    setRestrictions((prev) =>
+      prev.includes(value) ? prev.filter((r) => r !== value) : [...prev, value],
+    );
+  };
+
+  const handleSkip = async () => {
+    setSubmitting(true);
     setError('');
     try {
-      const weekly = Math.max(0, Number(weeklyBudgetBrl) || 0);
-      const dislikes = dislikesText
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 20);
-
       await updateUserProfileFields(profile.uid, {
-        displayName: displayName.trim() || profile.displayName,
-        age: Number(age) || 0,
-        heightCm: Number(heightCm) || 0,
-        weightKg: Number(weightKg) || 0,
-        goal,
-        activityLevel,
-        mealsPerDay,
-        weeklyBudgetBrl: weekly,
-        monthlyBudgetBrl: Number((weekly * 4.3).toFixed(0)),
-        restrictions,
-        allergies,
-        dislikes,
         onboardingCompleted: true,
         lgpdConsentAt: new Date().toISOString().slice(0, 30),
       });
       onComplete();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao salvar perfil.');
+      setError(err instanceof Error ? err.message : 'Erro ao continuar.');
     } finally {
-      setSaving(false);
+      setSubmitting(false);
+    }
+  };
+
+  const [savedPantryDraft, setSavedPantryDraft] = useState<PantryItem[] | null>(null);
+
+  const handleGenerateFirstRecipe = async () => {
+    const finalList = customInput.trim()
+      ? Array.from(new Set([...selectedIngredients, customInput.trim()])).slice(0, 10)
+      : selectedIngredients;
+
+    if (finalList.length < 1) {
+      setError('Escolha ou digite pelo menos 1 ingrediente que você tem em casa (recomendamos 3).');
+      return;
+    }
+
+    setSubmitting(true);
+    setError('');
+
+    try {
+      let savedPantryItems = savedPantryDraft;
+
+      if (!savedPantryItems || savedPantryItems.length === 0) {
+        setStatusMessage('Salvando seus ingredientes na despensa...');
+        const created: PantryItem[] = [];
+
+        for (const ingName of finalList) {
+          const matched = findTacoFood(ingName);
+          const category = matched?.category || 'outros';
+          const unit = matched?.defaultUnit || 'un';
+          const quantity = unit === 'g' || unit === 'ml' ? 300 : 2;
+
+          const id = await addPantryItem(profile.uid, {
+            name: ingName,
+            tacoKey: matched?.key || 'custom',
+            category,
+            quantity,
+            unit,
+            minThreshold: 0,
+            purchasePriceBrl: 0,
+            priceUnitQty: quantity,
+            expiryDate: '',
+            storageLocation: 'geladeira',
+            status: 'available',
+          });
+
+          created.push({
+            id,
+            userId: profile.uid,
+            name: ingName,
+            tacoKey: matched?.key || 'custom',
+            category,
+            quantity,
+            unit,
+            minThreshold: 0,
+            purchasePriceBrl: 0,
+            priceUnitQty: quantity,
+            expiryDate: '',
+            storageLocation: 'geladeira',
+            status: 'available',
+          });
+        }
+
+        savedPantryItems = created;
+        setSavedPantryDraft(created);
+
+        void logAnalyticsEvent({
+          userId: profile.uid,
+          eventName: 'first_ingredient_added',
+          plan: profile.plan,
+          metadata: finalList.slice(0, 5).join(', '),
+          analyticsConsent: profile.analyticsConsent,
+        });
+      }
+
+      setStatusMessage('Chef NUTRIX criando sua 1ª receita grátis...');
+
+      const res = await apiFetch<{
+        recipes: Array<Omit<SavedRecipe, 'id' | 'userId' | 'createdAt' | 'updatedAt'>>;
+      }>('/api/ai/recipes', {
+        method: 'POST',
+        body: JSON.stringify({
+          pantryItems: savedPantryItems,
+          profile: { ...profile, restrictions },
+          customPrompt: `Crie uma receita deliciosa, rápida e prática usando principalmente: ${finalList.join(', ')}.`,
+          filters: ['Até 30 minutos'],
+          servings: 2,
+          onlyAvailableIngredients: false,
+          prioritizeExpiring: false,
+          count: 1,
+        }),
+      });
+
+      let savedRecipeId: string | undefined;
+      if (res.recipes && res.recipes.length > 0) {
+        savedRecipeId = await saveGeneratedRecipe(profile.uid, res.recipes[0]);
+        void logAnalyticsEvent({
+          userId: profile.uid,
+          eventName: 'first_recipe_generated',
+          plan: profile.plan,
+          metadata: res.recipes[0].title || '',
+          analyticsConsent: profile.analyticsConsent,
+        });
+      }
+
+      await updateUserProfileFields(profile.uid, {
+        restrictions,
+        onboardingCompleted: true,
+        lgpdConsentAt: new Date().toISOString().slice(0, 30),
+      });
+
+      onComplete({ openChefWithRecipeId: savedRecipeId });
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'FREE_LIMIT_REACHED') {
+        await updateUserProfileFields(profile.uid, {
+          restrictions,
+          onboardingCompleted: true,
+          lgpdConsentAt: new Date().toISOString().slice(0, 30),
+        }).catch(() => {});
+        onComplete();
+        return;
+      }
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível gerar sua primeira receita agora. Você pode tentar novamente na tela do Chef.',
+      );
+      setStatusMessage('');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -87,277 +222,176 @@ export function OnboardingModal({ profile, onComplete }: OnboardingModalProps) {
       className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Configuração do perfil nutricional NUTRIX"
+      aria-label="Bem-vindo ao NUTRIX"
     >
-      <div className="bg-white border border-[#DCE4DF] rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 sm:p-8">
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <p className="text-xs font-medium text-[#52635B]">Etapa {step} de 3 · Perfil alimentar</p>
-            <h2 className="font-display text-2xl font-semibold text-[#111B17] mt-1">
-              Personalize o seu NUTRIX
-            </h2>
+      <div className="bg-white border border-[#DCE4DF] rounded-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto shadow-xl">
+        <div className="bg-[#173D32] text-white p-6 sm:p-7">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white/10 border border-white/15 text-xs font-semibold text-[#C3F28B]">
+            <ChefHat className="w-3.5 h-3.5" />
+            <span>
+              {profile.plan === 'free'
+                ? 'Você tem 3 receitas grátis'
+                : 'Primeira receita em menos de 1 minuto'}
+            </span>
           </div>
-          <div className="flex gap-1.5">
-            {[1, 2, 3].map((s) => (
-              <div
-                key={s}
-                className={`h-1.5 w-8 rounded-full ${s <= step ? 'bg-[#173D32]' : 'bg-[#E5ECE8]'}`}
-              />
-            ))}
-          </div>
+          <h2 className="font-display text-2xl sm:text-3xl font-bold mt-3 leading-tight">
+            Bem-vindo, {firstName}!
+          </h2>
+          <p className="text-sm text-white/85 mt-1.5 leading-relaxed">
+            Escolha <strong>3 ingredientes</strong> que você tem em casa agora e veja sua primeira
+            receita personalizada ficar pronta em segundos.
+          </p>
         </div>
 
-        {step === 1 && (
-          <div className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-[#32433C] mb-1">Seu nome</label>
-              <input
-                type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] focus:border-[#173D32] outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#32433C] mb-2">
-                Qual é o seu principal objetivo alimentar hoje?
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {NUTRITION_GOALS.map((g) => (
-                  <button
-                    key={g}
-                    type="button"
-                    onClick={() => setGoal(g)}
-                    className={`text-left px-3.5 py-2.5 rounded-xl border text-xs font-medium transition-colors flex items-center justify-between gap-2 ${
-                      goal === g
-                        ? 'border-[#173D32] bg-[#173D32] text-white'
-                        : 'border-[#DCE4DF] text-[#24342D] hover:bg-[#F5F7F5]'
-                    }`}
-                  >
-                    <span>{g}</span>
-                    {goal === g && <Check className="w-3.5 h-3.5 text-[#C3F28B] shrink-0" />}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-[#32433C] mb-1">Idade</label>
-                <input
-                  type="number"
-                  min={14}
-                  max={110}
-                  value={age}
-                  onChange={(e) => setAge(e.target.value)}
-                  placeholder="Ex: 32"
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-[#DCE4DF] tabular-nums outline-none focus:border-[#173D32]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#32433C] mb-1">
-                  Altura cm (opcional)
-                </label>
-                <input
-                  type="number"
-                  min={100}
-                  max={240}
-                  value={heightCm}
-                  onChange={(e) => setHeightCm(e.target.value)}
-                  placeholder="Ex: 170"
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-[#DCE4DF] tabular-nums outline-none focus:border-[#173D32]"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#32433C] mb-1">
-                  Peso kg (opcional)
-                </label>
-                <input
-                  type="number"
-                  min={30}
-                  max={300}
-                  value={weightKg}
-                  onChange={(e) => setWeightKg(e.target.value)}
-                  placeholder="Ex: 72"
-                  className="w-full px-3 py-2 text-sm rounded-xl border border-[#DCE4DF] tabular-nums outline-none focus:border-[#173D32]"
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div className="space-y-5">
-            <div>
-              <label className="block text-xs font-medium text-[#32433C] mb-2">
-                Restrições alimentares
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {COMMON_RESTRICTIONS.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => toggleItem(restrictions, setRestrictions, item)}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
-                      restrictions.includes(item)
-                        ? 'bg-[#173D32] text-white border-[#173D32]'
-                        : 'bg-white text-[#32433C] border-[#DCE4DF] hover:bg-[#F5F7F5]'
-                    }`}
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#32433C] mb-2">
-                Alergias (o Chef nunca incluirá estes ingredientes)
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {COMMON_ALLERGIES.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => toggleItem(allergies, setAllergies, item)}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
-                      allergies.includes(item)
-                        ? 'bg-red-700 text-white border-red-700'
-                        : 'bg-white text-[#32433C] border-[#DCE4DF] hover:bg-[#F5F7F5]'
-                    }`}
-                  >
-                    {item}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#32433C] mb-1">
-                Alimentos que você não gosta (separados por vírgula)
-              </label>
-              <input
-                type="text"
-                value={dislikesText}
-                onChange={(e) => setDislikesText(e.target.value)}
-                placeholder="Ex: coentro, fígado, jiló, berinjela"
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] outline-none focus:border-[#173D32]"
-              />
-            </div>
-          </div>
-        )}
-
-        {step === 3 && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-medium text-[#32433C] mb-1">
-                  Refeições por dia
-                </label>
-                <select
-                  value={mealsPerDay}
-                  onChange={(e) => setMealsPerDay(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] bg-white outline-none focus:border-[#173D32]"
-                >
-                  {[2, 3, 4, 5, 6].map((n) => (
-                    <option key={n} value={n}>
-                      {n} refeições por dia
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-[#32433C] mb-1">
-                  Atividade física (opcional)
-                </label>
-                <select
-                  value={activityLevel}
-                  onChange={(e) => setActivityLevel(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] bg-white outline-none focus:border-[#173D32]"
-                >
-                  <option value="Sedentário">Sedentário</option>
-                  <option value="Leve">Leve (1–2x/semana)</option>
-                  <option value="Moderado">Moderado (3–4x/semana)</option>
-                  <option value="Intenso">Intenso (5x+/semana)</option>
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#32433C] mb-1">
-                Orçamento semanal estimado com alimentação (R$)
-              </label>
-              <input
-                type="number"
-                min={0}
-                step={10}
-                value={weeklyBudgetBrl}
-                onChange={(e) => setWeeklyBudgetBrl(e.target.value)}
-                className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] tabular-nums outline-none focus:border-[#173D32]"
-              />
-              <p className="text-xs text-[#52635B] mt-1">
-                Usamos esse valor apenas para ajudar você a controlar gastos e escolher receitas que
-                cabem no seu bolso.
-              </p>
-            </div>
-
-            <div className="p-4 rounded-xl bg-[#F5F7F5] border border-[#DCE4DF] flex items-start gap-3 text-xs text-[#32433C] leading-relaxed">
-              <ShieldAlert className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
-              <p>
-                <strong>Orientação importante:</strong> o NUTRIX não realiza diagnósticos médicos, não
-                prescreve dietas clínicas e não promete resultados de emagrecimento. Em caso de
-                condições clínicas, alergias severas ou necessidades nutricionais específicas, procure
-                acompanhamento de nutricionista ou médico.
-              </p>
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
-            {error}
-          </div>
-        )}
-
-        <div className="mt-6 pt-5 border-t border-[#E5ECE8] flex items-center justify-between gap-3">
-          {step > 1 ? (
-            <button
-              type="button"
-              onClick={() => setStep(step - 1)}
-              className="px-4 py-2.5 rounded-xl border border-[#DCE4DF] text-sm font-medium text-[#32433C] hover:bg-[#F5F7F5]"
+        <div className="p-6 sm:p-7 space-y-5">
+          {/* Selected Ingredients Counter */}
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[#111B17]">
+              Toque nos ingredientes que você tem em casa:
+            </p>
+            <span
+              className={`font-mono text-xs font-bold tabular-nums px-2.5 py-1 rounded-lg ${
+                selectedIngredients.length >= 3
+                  ? 'bg-emerald-50 text-[#173D32] border border-emerald-200'
+                  : 'bg-[#F5F7F5] text-[#52635B] border border-[#DCE4DF]'
+              }`}
             >
-              Voltar
-            </button>
-          ) : (
+              {selectedIngredients.length}/3 selecionados
+            </span>
+          </div>
+
+          {/* 1-Tap Popular Ingredients */}
+          <div className="flex flex-wrap gap-2">
+            {POPULAR_INGREDIENTS.map((item) => {
+              const active = selectedIngredients.includes(item);
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => toggleIngredient(item)}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors inline-flex items-center gap-1.5 ${
+                    active
+                      ? 'bg-[#173D32] text-white border-[#173D32]'
+                      : 'bg-white text-[#24342D] border-[#DCE4DF] hover:border-[#173D32] hover:bg-[#F5F7F5]'
+                  }`}
+                >
+                  {active && <Check className="w-3.5 h-3.5 text-[#C3F28B]" />}
+                  <span>{item}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Custom Ingredient Input */}
+          <form onSubmit={handleAddCustom} className="flex gap-2">
+            <input
+              type="text"
+              disabled={submitting}
+              value={customInput}
+              onChange={(e) => setCustomInput(e.target.value)}
+              placeholder="Ou digite outro ingrediente (ex: atum, abobrinha, aveia...)"
+              className="flex-1 px-3.5 py-2.5 text-sm rounded-xl border border-[#DCE4DF] outline-none focus:border-[#173D32]"
+            />
             <button
-              type="button"
-              onClick={handleFinish}
-              disabled={saving}
-              className="text-xs text-[#52635B] hover:text-[#173D32] underline"
+              type="submit"
+              disabled={submitting || !customInput.trim()}
+              className="px-4 py-2.5 rounded-xl border border-[#173D32] text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] inline-flex items-center gap-1 disabled:opacity-50"
             >
-              Configurar depois
+              <Plus className="w-4 h-4" />
+              <span>Adicionar</span>
             </button>
+          </form>
+
+          {/* Selected Tags Preview */}
+          {selectedIngredients.length > 0 && (
+            <div className="p-3.5 rounded-xl bg-[#F5F7F5] border border-[#DCE4DF] space-y-2">
+              <p className="text-[11px] font-medium text-[#52635B]">
+                Ingredientes escolhidos para sua 1ª receita:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedIngredients.map((item) => (
+                  <span
+                    key={item}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#DCE4DF] text-xs font-medium text-[#111B17]"
+                  >
+                    <span>{item}</span>
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => toggleIngredient(item)}
+                      aria-label={`Remover ${item}`}
+                      className="text-[#6B7D75] hover:text-red-700"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
 
-          {step < 3 ? (
-            <button
-              type="button"
-              onClick={() => setStep(step + 1)}
-              className="px-5 py-2.5 rounded-xl bg-[#173D32] text-white text-sm font-medium hover:bg-[#0F2B23] transition-colors"
-            >
-              Continuar
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={saving}
-              onClick={handleFinish}
-              className="px-5 py-2.5 rounded-xl bg-[#173D32] text-white text-sm font-semibold hover:bg-[#0F2B23] transition-colors disabled:opacity-60"
-            >
-              {saving ? 'Salvando perfil...' : 'Concluir e abrir painel'}
-            </button>
+          {/* Optional quick restrictions */}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-[11px] text-[#52635B]">Alguma restrição? (opcional)</span>
+            {QUICK_RESTRICTIONS.map((item) => (
+              <button
+                key={item}
+                type="button"
+                disabled={submitting}
+                onClick={() => toggleRestriction(item)}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                  restrictions.includes(item)
+                    ? 'bg-[#173D32] text-white border-[#173D32]'
+                    : 'bg-white text-[#455750] border-[#DCE4DF] hover:bg-[#F5F7F5]'
+                }`}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+
+          {statusMessage && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-950">
+              {statusMessage}
+            </div>
           )}
+
+          {error && (
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+              {error}
+            </div>
+          )}
+
+          <div className="pt-2 space-y-3">
+            <button
+              type="button"
+              disabled={submitting || (selectedIngredients.length === 0 && !customInput.trim())}
+              onClick={() => void handleGenerateFirstRecipe()}
+              className="w-full py-3.5 px-5 rounded-xl bg-[#173D32] text-white font-bold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              <ChefHat className="w-4 h-4 text-[#C3F28B]" />
+              <span>
+                {submitting
+                  ? 'Preparando sua receita...'
+                  : profile.plan === 'free'
+                    ? 'Gerar minha 1ª receita grátis'
+                    : 'Gerar minha 1ª receita agora'}
+              </span>
+              {!submitting && <ArrowRight className="w-4 h-4 text-[#C3F28B]" />}
+            </button>
+
+            <div className="text-center">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleSkip()}
+                className="text-xs text-[#52635B] hover:text-[#173D32] underline"
+              >
+                Pular por agora e explorar o painel
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

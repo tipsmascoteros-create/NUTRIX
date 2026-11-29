@@ -137,6 +137,10 @@ const DIFFERENTIATORS = [
 
 const FAQS = [
   {
+    q: 'Posso testar antes de pagar?',
+    a: 'Sim! Você pode criar sua conta grátis agora mesmo, sem cartão de crédito, cadastrar até 10 ingredientes que tem em casa e gerar 3 receitas personalizadas com o Chef NUTRIX antes de decidir assinar um plano.',
+  },
+  {
     q: 'O que é o NUTRIX?',
     a: 'O NUTRIX é uma plataforma de organização alimentar que ajuda você a descobrir receitas com os ingredientes que tem em casa, controlar sua despensa, acompanhar informações nutricionais, planejar refeições e organizar seus gastos com alimentação.',
   },
@@ -175,6 +179,7 @@ const FAQS = [
 ];
 
 export function LandingPage({
+  onStartBasic,
   onOpenLogin,
   onOpenLegal,
 }: LandingPageProps) {
@@ -207,20 +212,21 @@ export function LandingPage({
             </a>
           </nav>
 
-          <div className="flex items-center gap-3 sm:gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
             <button
               type="button"
               onClick={onOpenLogin}
-              className="text-sm font-semibold text-white hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0"
+              className="text-xs sm:text-sm font-semibold text-white hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0"
             >
               Entrar
             </button>
-            <a
-              href="#planos"
-              className="px-3.5 sm:px-4 py-2 rounded-xl bg-[#C3F28B] text-[#0F2B23] text-xs sm:text-sm font-semibold hover:bg-[#B1E872] transition-colors whitespace-nowrap shrink-0"
+            <button
+              type="button"
+              onClick={onStartBasic}
+              className="px-3 sm:px-4 py-2 rounded-xl bg-[#C3F28B] text-[#0F2B23] text-[11px] sm:text-xs font-bold hover:bg-[#B1E872] transition-colors whitespace-nowrap shrink-0"
             >
-              Começar agora
-            </a>
+              TESTAR GRÁTIS — 3 receitas, sem cartão
+            </button>
           </div>
         </div>
       </header>
@@ -250,16 +256,17 @@ export function LandingPage({
             planejar suas refeições e economizar nas compras
           </p>
 
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4">
-            <a
-              href="#planos"
-              className="px-6 py-3.5 rounded-xl bg-[#173D32] text-white font-semibold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2.5 whitespace-nowrap"
+          <div className="mt-8 flex flex-col items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={onStartBasic}
+              className="px-6 py-3.5 rounded-xl bg-[#173D32] text-white font-bold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm"
             >
-              <span>VER PLANOS E COMEÇAR</span>
-              <ArrowRightIcon className="w-4 h-4 text-[#C3F28B]" />
-            </a>
-            <span className="text-xs text-[#52635B]">
-              A partir de R$&nbsp;19,00/mês · Cancele quando quiser
+              <span>TESTAR GRÁTIS — 3 receitas, sem cartão</span>
+              <ArrowRightIcon className="w-4 h-4 text-[#C3F28B] shrink-0" />
+            </button>
+            <span className="text-xs sm:text-sm font-medium text-[#52635B]">
+              Sem cartão de crédito · Leva 30 segundos
             </span>
           </div>
         </div>
@@ -418,6 +425,24 @@ export function LandingPage({
             </p>
           </div>
 
+          <div className="mb-8 rounded-2xl bg-[#F5F7F5] border border-[#DCE4DF] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="font-display text-lg font-bold text-[#173D32]">
+                Ainda em dúvida? Comece grátis
+              </p>
+              <p className="text-sm text-[#455750] mt-0.5">
+                Crie sua conta em 30 segundos e teste 3 receitas personalizadas com os ingredientes da sua casa — sem cartão de crédito.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onStartBasic}
+              className="px-5 py-2.5 rounded-xl border border-[#173D32] bg-white text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors whitespace-nowrap shrink-0"
+            >
+              Criar conta grátis
+            </button>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
             {/* BÁSICO */}
             <div className="border border-[#C5D5CC] rounded-2xl p-7 sm:p-9 bg-[#E7EFEA] shadow-xs flex flex-col justify-between">
@@ -453,15 +478,24 @@ export function LandingPage({
                 </ul>
               </div>
 
-              <a
-                href={HOTMART_CHECKOUT_URLS.basic}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => trackPlanCheckoutClick('basic')}
-                className="mt-8 w-full py-3.5 px-5 rounded-xl bg-white border border-[#173D32] text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors block text-center"
-              >
-                ASSINAR NUTRIX BÁSICO
-              </a>
+              <div className="mt-8 space-y-3">
+                <a
+                  href={HOTMART_CHECKOUT_URLS.basic}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackPlanCheckoutClick('basic')}
+                  className="w-full py-3.5 px-5 rounded-xl bg-white border border-[#173D32] text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors block text-center"
+                >
+                  ASSINAR NUTRIX BÁSICO
+                </a>
+                <div className="rounded-xl bg-white/80 border border-[#C5D5CC] px-3.5 py-2.5 flex items-start gap-2 text-xs text-[#1D2E27]">
+                  <CheckIcon className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="font-semibold">Garantia incondicional de 7 dias</strong> — se
+                    não gostar, devolvemos seu dinheiro
+                  </span>
+                </div>
+              </div>
             </div>
 
             {/* PREMIUM */}
@@ -497,15 +531,26 @@ export function LandingPage({
                 </ul>
               </div>
 
-              <a
-                href={HOTMART_CHECKOUT_URLS.premium}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => trackPlanCheckoutClick('premium')}
-                className="mt-8 w-full py-3.5 px-5 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors block text-center"
-              >
-                QUERO MEU NUTRIX PREMIUM
-              </a>
+              <div className="mt-8 space-y-3">
+                <a
+                  href={HOTMART_CHECKOUT_URLS.premium}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => trackPlanCheckoutClick('premium')}
+                  className="w-full py-3.5 px-5 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors block text-center"
+                >
+                  QUERO MEU NUTRIX PREMIUM
+                </a>
+                <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 flex items-start gap-2 text-xs text-white/90">
+                  <CheckIcon className="w-4 h-4 text-[#C3F28B] shrink-0 mt-0.5" />
+                  <span>
+                    <strong className="font-semibold text-[#C3F28B]">
+                      Garantia incondicional de 7 dias
+                    </strong>{' '}
+                    — se não gostar, devolvemos seu dinheiro
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </div>

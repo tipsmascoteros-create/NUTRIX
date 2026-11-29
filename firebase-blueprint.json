@@ -8,7 +8,7 @@
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "format": "email", "maxLength": 254 },
         "displayName": { "type": "string", "maxLength": 120 },
-        "plan": { "type": "string", "enum": ["free", "premium"] },
+        "plan": { "type": "string", "enum": ["free", "basic", "premium"] },
         "role": { "type": "string", "enum": ["user", "admin"] },
         "subscriptionStatus": { "type": "string", "enum": ["none", "active", "past_due", "canceled"] },
         "subscriptionProvider": { "type": "string", "enum": ["none", "stripe", "mercadopago", "hotmart"] },
@@ -30,6 +30,7 @@
         "analyticsConsent": { "type": "boolean" },
         "weeklyRecipesCount": { "type": "number" },
         "weeklyRecipesResetAt": { "type": "string", "maxLength": 40 },
+        "freeRecipesUsed": { "type": "number", "description": "Lifetime count of free recipes generated on the free tier, enforced server-side." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -276,7 +277,7 @@
             "ai_error"
           ]
         },
-        "plan": { "type": "string", "enum": ["free", "premium"] },
+        "plan": { "type": "string", "enum": ["free", "basic", "premium"] },
         "metadata": { "type": "string", "maxLength": 400 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
@@ -325,7 +326,7 @@
       "properties": {
         "email": { "type": "string", "format": "email", "maxLength": 254 },
         "buyerName": { "type": "string", "maxLength": 120 },
-        "plan": { "type": "string", "enum": ["free", "premium"] },
+        "plan": { "type": "string", "enum": ["free", "basic", "premium"] },
         "status": { "type": "string", "enum": ["active", "canceled", "refunded"] },
         "provider": { "type": "string", "enum": ["hotmart", "admin"] },
         "hotmartOfferCode": { "type": "string", "maxLength": 40 },

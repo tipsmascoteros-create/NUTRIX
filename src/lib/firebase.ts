@@ -106,6 +106,13 @@ export async function resetUserPassword(email: string) {
   return sendPasswordResetEmail(auth, email.trim());
 }
 
+export async function resendVerificationEmail() {
+  if (!auth.currentUser) {
+    throw new Error('Nenhuma sessão ativa encontrada.');
+  }
+  await sendEmailVerification(auth.currentUser);
+}
+
 export async function logoutUser() {
   return signOut(auth);
 }

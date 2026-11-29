@@ -107,7 +107,7 @@ export function AuthModal({
         }
         await registerWithEmail(name, email, password);
         setInfo(
-          'Conta criada! Enviamos um link de verificação para o seu e-mail. Confirme seu e-mail e recarregue para liberar o acesso completo.',
+          'Conta grátis criada! Enviamos um link de verificação para o seu e-mail. Confirme seu e-mail para liberar suas 3 receitas grátis.',
         );
       } else {
         await signInWithEmail(email, password);
@@ -156,13 +156,15 @@ export function AuthModal({
             {mode === 'login'
               ? 'Entrar na sua cozinha inteligente'
               : mode === 'register'
-                ? 'Crie sua conta no NUTRIX'
+                ? 'Crie sua conta grátis no NUTRIX'
                 : 'Recuperar acesso'}
           </h2>
           <p className="text-sm text-[#52635B] mt-1">
             {mode === 'reset'
               ? 'Informe seu e-mail cadastrado para receber o link de redefinição.'
-              : 'Planos Básico (R$ 19,00/mês) e Premium (R$ 37,00/mês), sem fidelidade.'}
+              : mode === 'register'
+                ? 'Teste 3 receitas grátis com os ingredientes da sua casa · Sem cartão de crédito · Leva 30 segundos.'
+                : 'Entre para acessar suas receitas, despensa ou assinatura ativa.'}
           </p>
         </div>
 
@@ -304,7 +306,7 @@ export function AuthModal({
               : mode === 'login'
                 ? 'Entrar com e-mail'
                 : mode === 'register'
-                  ? 'Criar conta com e-mail'
+                  ? 'Criar conta grátis com e-mail'
                   : 'Enviar link de recuperação'}
           </button>
         </form>

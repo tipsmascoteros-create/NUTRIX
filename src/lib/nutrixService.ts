@@ -12,6 +12,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
+import { estimateIngredientGrams } from '../data/tacoDatabase.ts';
 import {
   DEFAULT_APP_CONFIG,
   type AnalyticsEventName,
@@ -20,11 +21,13 @@ import {
   type EconomyEntry,
   type EntitlementStatus,
   type MealPlanDay,
+  type MeasureUnit,
   type NutritionLog,
   type PantryItem,
   type PlanType,
   type SavedRecipe,
   type ShoppingItem,
+  type StorageLocation,
   type SubscriptionEntitlement,
   type SubscriptionProvider,
   type UserProfile,
@@ -140,6 +143,7 @@ export async function ensureUserProfile(params: {
       analyticsConsent: true,
       weeklyRecipesCount: 0,
       weeklyRecipesResetAt: weekKey,
+      freeRecipesUsed: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -224,27 +228,182 @@ export async function incrementWeeklyRecipeCounter(profile: UserProfile) {
   }
 }
 
+// --- Pantry Deduplication Helpers ---
+export function normalizePantryMergeName(name: string): string {
+  const norm = name
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[-_/]/g, ' ')
+    .replace(/[^\w\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return norm
+    .split(' ')
+    .filter(Boolean)
+    .map((word) => {
+      if (word.length <= 3) return word;
+      if (word.endsWith('oes')) return `${word.slice(0, -3)}ao`;
+      if (word.endsWith('aes')) return `${word.slice(0, -3)}ao`;
+      if (word.endsWith('s') && !word.endsWith('ss')) return word.slice(0, -1);
+      return word;
+    })
+    .join(' ');
+}
+
+export function getPantryMergeKey(name: string, storageLocation: StorageLocation): string {
+  return `${normalizePantryMergeName(name)}::${storageLocation}`;
+}
+
+export function findMatchingPantryDuplicate(
+  name: string,
+  storageLocation: StorageLocation,
+  items: PantryItem[],
+): PantryItem | undefined {
+  const targetKey = getPantryMergeKey(name, storageLocation);
+  return items.find(
+    (p) =>
+      p.status === 'available' &&
+      p.quantity > 0 &&
+      getPantryMergeKey(p.name, p.storageLocation) === targetKey,
+  );
+}
+
+function combinePantryQuantities(
+  itemName: string,
+  baseQty: number,
+  baseUnit: MeasureUnit,
+  addQty: number,
+  addUnit: MeasureUnit,
+): { quantity: number; unit: MeasureUnit } {
+  const safeBase = Math.max(0, Number(baseQty) || 0);
+  const safeAdd = Math.max(0, Number(addQty) || 0);
+
+  if (baseUnit === addUnit) {
+    return {
+      quantity: Math.min(100000, Number((safeBase + safeAdd).toFixed(2))),
+      unit: baseUnit,
+    };
+  }
+
+  // Mass conversion (g <-> kg)
+  if ((baseUnit === 'g' || baseUnit === 'kg') && (addUnit === 'g' || addUnit === 'kg')) {
+    const totalG =
+      (baseUnit === 'kg' ? safeBase * 1000 : safeBase) +
+      (addUnit === 'kg' ? safeAdd * 1000 : safeAdd);
+    if (totalG >= 1000) {
+      return { quantity: Math.min(100000, Number((totalG / 1000).toFixed(2))), unit: 'kg' };
+    }
+    return { quantity: Math.min(100000, Math.round(totalG)), unit: 'g' };
+  }
+
+  // Volume conversion (ml <-> L)
+  if ((baseUnit === 'ml' || baseUnit === 'L') && (addUnit === 'ml' || addUnit === 'L')) {
+    const totalMl =
+      (baseUnit === 'L' ? safeBase * 1000 : safeBase) +
+      (addUnit === 'L' ? safeAdd * 1000 : safeAdd);
+    if (totalMl >= 1000) {
+      return { quantity: Math.min(100000, Number((totalMl / 1000).toFixed(2))), unit: 'L' };
+    }
+    return { quantity: Math.min(100000, Math.round(totalMl)), unit: 'ml' };
+  }
+
+  // Mixed household/weight units for same ingredient & location -> unify in grams
+  const baseG = estimateIngredientGrams(itemName, safeBase, baseUnit);
+  const addG = estimateIngredientGrams(itemName, safeAdd, addUnit);
+  const totalG = baseG + addG;
+  if (totalG >= 1000) {
+    return { quantity: Math.min(100000, Number((totalG / 1000).toFixed(2))), unit: 'kg' };
+  }
+  return { quantity: Math.min(100000, Math.round(totalG)), unit: 'g' };
+}
+
+function pickEarliestExpiryDate(a: string, b: string): string {
+  const cleanA = (a || '').trim();
+  const cleanB = (b || '').trim();
+  if (!cleanA) return cleanB;
+  if (!cleanB) return cleanA;
+  return cleanA <= cleanB ? cleanA : cleanB;
+}
+
 // --- Pantry CRUD ---
 export async function addPantryItem(
   uid: string,
   item: Omit<PantryItem, 'id' | 'userId' | 'createdAt' | 'updatedAt'>,
 ): Promise<string> {
+  const status = item.status || 'available';
+  const cleanName = item.name.trim().slice(0, 120);
+  const qty = Math.max(0, Math.min(100000, Number(item.quantity) || 0));
+  const price = Math.max(0, Math.min(10000, Number(item.purchasePriceBrl) || 0));
+  const threshold = Math.max(0, Math.min(100000, Number(item.minThreshold) || 0));
+  const expiry = (item.expiryDate || '').slice(0, 20);
+
+  // Unify with existing available item if same normalized name & storage location
+  if (status === 'available' && cleanName) {
+    try {
+      const snap = await getDocs(
+        query(collection(db, 'users', uid, 'pantry'), where('userId', '==', uid)),
+      );
+      const targetKey = getPantryMergeKey(cleanName, item.storageLocation);
+      const existingDoc = snap.docs.find((d) => {
+        const data = d.data() as PantryItem;
+        return (
+          data.status === 'available' &&
+          Number(data.quantity) > 0 &&
+          getPantryMergeKey(data.name, data.storageLocation) === targetKey
+        );
+      });
+
+      if (existingDoc) {
+        const existing = existingDoc.data() as PantryItem;
+        const merged = combinePantryQuantities(
+          existing.name,
+          existing.quantity,
+          existing.unit,
+          qty,
+          item.unit,
+        );
+        const mergedPrice = Math.min(
+          10000,
+          Number(((Number(existing.purchasePriceBrl) || 0) + price).toFixed(2)),
+        );
+        await updateDoc(doc(db, 'users', uid, 'pantry', existingDoc.id), {
+          quantity: merged.quantity,
+          unit: merged.unit,
+          purchasePriceBrl: mergedPrice,
+          priceUnitQty: merged.quantity,
+          minThreshold: Math.max(Number(existing.minThreshold) || 0, threshold),
+          expiryDate: pickEarliestExpiryDate(existing.expiryDate, expiry),
+          tacoKey:
+            existing.tacoKey && existing.tacoKey !== 'custom'
+              ? existing.tacoKey
+              : (item.tacoKey || 'custom').slice(0, 80),
+          updatedAt: serverTimestamp(),
+        });
+        return existingDoc.id;
+      }
+    } catch (error) {
+      // Non-fatal fallback: continue with normal create if query fails
+      console.warn('Pantry duplicate check skipped:', error);
+    }
+  }
+
   const id = generateSafeId('pan');
   const path = `users/${uid}/pantry/${id}`;
   try {
     await setDoc(doc(db, 'users', uid, 'pantry', id), {
       userId: uid,
-      name: item.name.trim().slice(0, 120),
+      name: cleanName,
       tacoKey: (item.tacoKey || 'custom').slice(0, 80),
       category: item.category,
-      quantity: Math.max(0, Math.min(100000, Number(item.quantity) || 0)),
+      quantity: qty,
       unit: item.unit,
-      minThreshold: Math.max(0, Math.min(100000, Number(item.minThreshold) || 0)),
-      purchasePriceBrl: Math.max(0, Math.min(10000, Number(item.purchasePriceBrl) || 0)),
-      priceUnitQty: Math.max(0, Math.min(100000, Number(item.priceUnitQty) || Number(item.quantity) || 1)),
-      expiryDate: (item.expiryDate || '').slice(0, 20),
+      minThreshold: threshold,
+      purchasePriceBrl: price,
+      priceUnitQty: Math.max(0, Math.min(100000, Number(item.priceUnitQty) || qty || 1)),
+      expiryDate: expiry,
       storageLocation: item.storageLocation,
-      status: item.status || 'available',
+      status,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -252,6 +411,69 @@ export async function addPantryItem(
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
+}
+
+export async function consolidateDuplicatePantryItems(
+  uid: string,
+  items: PantryItem[],
+): Promise<number> {
+  const active = items.filter((i) => i.status === 'available' && i.quantity > 0);
+  const groups = new Map<string, PantryItem[]>();
+  for (const item of active) {
+    const key = getPantryMergeKey(item.name, item.storageLocation);
+    const list = groups.get(key) || [];
+    list.push(item);
+    groups.set(key, list);
+  }
+
+  let mergedDuplicatesCount = 0;
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+
+    const [primary, ...duplicates] = group;
+    let combinedQty = primary.quantity;
+    let combinedUnit = primary.unit;
+    let combinedPrice = Number(primary.purchasePriceBrl) || 0;
+    let combinedThreshold = Number(primary.minThreshold) || 0;
+    let combinedExpiry = primary.expiryDate || '';
+    let bestTacoKey = primary.tacoKey || 'custom';
+
+    for (const dup of duplicates) {
+      const next = combinePantryQuantities(
+        primary.name,
+        combinedQty,
+        combinedUnit,
+        dup.quantity,
+        dup.unit,
+      );
+      combinedQty = next.quantity;
+      combinedUnit = next.unit;
+      combinedPrice = Math.min(10000, Number((combinedPrice + (Number(dup.purchasePriceBrl) || 0)).toFixed(2)));
+      combinedThreshold = Math.max(combinedThreshold, Number(dup.minThreshold) || 0);
+      combinedExpiry = pickEarliestExpiryDate(combinedExpiry, dup.expiryDate || '');
+      if (bestTacoKey === 'custom' && dup.tacoKey && dup.tacoKey !== 'custom') {
+        bestTacoKey = dup.tacoKey;
+      }
+    }
+
+    await updateDoc(doc(db, 'users', uid, 'pantry', primary.id), {
+      quantity: combinedQty,
+      unit: combinedUnit,
+      purchasePriceBrl: combinedPrice,
+      priceUnitQty: combinedQty,
+      minThreshold: combinedThreshold,
+      expiryDate: combinedExpiry,
+      tacoKey: bestTacoKey.slice(0, 80),
+      updatedAt: serverTimestamp(),
+    });
+
+    for (const dup of duplicates) {
+      await deleteDoc(doc(db, 'users', uid, 'pantry', dup.id));
+      mergedDuplicatesCount++;
+    }
+  }
+
+  return mergedDuplicatesCount;
 }
 
 export async function updatePantryItem(
@@ -643,15 +865,17 @@ export async function adminUpsertEntitlementByEmail(params: {
   const path = `entitlements/${id}`;
   try {
     const existing = await getDoc(ref);
+    const normalizedPlan: PlanType =
+      params.plan === 'premium' ? 'premium' : params.status === 'active' ? 'basic' : params.plan;
     const offerCode =
       (params.hotmartOfferCode || '').trim().slice(0, 40) ||
-      (params.plan === 'premium' ? 'cq053m7c' : '726sm43a');
+      (normalizedPlan === 'premium' ? 'cq053m7c' : '726sm43a');
 
     if (existing.exists()) {
       await updateDoc(ref, {
         email: normalizedEmail,
         buyerName: (params.buyerName || '').trim().slice(0, 120),
-        plan: params.plan,
+        plan: normalizedPlan,
         status: params.status,
         provider: params.provider || 'hotmart',
         hotmartOfferCode: offerCode,
@@ -662,7 +886,7 @@ export async function adminUpsertEntitlementByEmail(params: {
       await setDoc(ref, {
         email: normalizedEmail,
         buyerName: (params.buyerName || '').trim().slice(0, 120),
-        plan: params.plan,
+        plan: normalizedPlan,
         status: params.status,
         provider: params.provider || 'hotmart',
         hotmartOfferCode: offerCode,

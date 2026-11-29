@@ -30,13 +30,14 @@ import {
   fetchAnalyticsEventsForAdmin,
   saveAppConfig,
 } from '../lib/nutrixService.ts';
-import type {
-  AnalyticsEventRecord,
-  AppConfig,
-  PaymentConfigStatus,
-  PlanType,
-  SubscriptionEntitlement,
-  UserProfile,
+import {
+  normalizeEffectivePlan,
+  type AnalyticsEventRecord,
+  type AppConfig,
+  type PaymentConfigStatus,
+  type PlanType,
+  type SubscriptionEntitlement,
+  type UserProfile,
 } from '../types/nutrix.ts';
 
 interface HotmartWebhookRecordView {
@@ -72,7 +73,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
   // Manual Hotmart / Email access grant form
   const [grantEmail, setGrantEmail] = useState('');
   const [grantName, setGrantName] = useState('');
-  const [grantPlan, setGrantPlan] = useState<PlanType>('free');
+  const [grantPlan, setGrantPlan] = useState<PlanType>('basic');
   const [grantTransaction, setGrantTransaction] = useState('');
   const [granting, setGranting] = useState(false);
 
@@ -113,19 +114,24 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
   const stats = useMemo(() => {
     const totalUsers = users.length;
     const activeEntitlements = entitlements.filter((ent) => ent.status === 'active');
-    const activePremium = activeEntitlements.filter((ent) => ent.plan === 'premium').length;
-    const activeBasic = activeEntitlements.filter((ent) => ent.plan === 'free').length;
+    const activePremium = activeEntitlements.filter(
+      (ent) => normalizeEffectivePlan(ent.plan, true) === 'premium',
+    ).length;
+    const activeBasic = activeEntitlements.filter(
+      (ent) => normalizeEffectivePlan(ent.plan, true) === 'basic',
+    ).length;
 
     const userDirectActive = users.filter((u) => u.subscriptionStatus === 'active');
     const premiumUsers = Math.max(
       activePremium,
-      userDirectActive.filter((u) => u.plan === 'premium').length,
+      userDirectActive.filter((u) => normalizeEffectivePlan(u.plan, true) === 'premium').length,
     );
     const basicUsers = Math.max(
       activeBasic,
-      userDirectActive.filter((u) => u.plan === 'free').length,
+      userDirectActive.filter((u) => normalizeEffectivePlan(u.plan, true) === 'basic').length,
     );
     const activeSubs = premiumUsers + basicUsers;
+    const freeUsers = Math.max(0, totalUsers - activeSubs);
     const canceledSubs =
       events.filter((e) => e.eventName === 'subscription_canceled').length +
       entitlements.filter((e) => e.status !== 'active').length;
@@ -138,6 +144,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
     ).length;
     return {
       totalUsers,
+      freeUsers,
       basicUsers,
       premiumUsers,
       activeSubs,
@@ -264,7 +271,8 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
   };
 
   const handleSwitchEntitlementPlan = async (ent: SubscriptionEntitlement) => {
-    const nextPlan: PlanType = ent.plan === 'premium' ? 'free' : 'premium';
+    const currentEffective = normalizeEffectivePlan(ent.plan, true);
+    const nextPlan: PlanType = currentEffective === 'premium' ? 'basic' : 'premium';
     await adminUpsertEntitlementByEmail({
       email: ent.email,
       buyerName: ent.buyerName,
@@ -296,9 +304,9 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
       status,
       status === 'active' ? 'hotmart' : 'none',
     );
-    setFeedback(
-      `Conta ${user.email} atualizada: ${plan === 'premium' ? 'PREMIUM' : 'BÁSICO'} (${status}).`,
-    );
+    const label =
+      plan === 'premium' ? 'PREMIUM' : plan === 'basic' ? 'BÁSICO' : 'GRÁTIS';
+    setFeedback(`Conta ${user.email} atualizada: ${label} (${status}).`);
     await loadData();
   };
 
@@ -343,7 +351,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
             {stats.totalUsers}
           </p>
           <p className="text-[11px] text-[#52635B] mt-0.5 tabular-nums">
-            Básico: {stats.basicUsers} · Premium: {stats.premiumUsers}
+            Grátis: {stats.freeUsers} · Básico: {stats.basicUsers} · Premium: {stats.premiumUsers}
           </p>
         </div>
 
@@ -520,7 +528,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
                 onChange={(e) => setGrantPlan(e.target.value as PlanType)}
                 className="w-full px-3 py-2.5 rounded-xl border border-[#DCE4DF] bg-white"
               >
-                <option value="free">NUTRIX Básico (R$ 19,00/mês)</option>
+                <option value="basic">NUTRIX Básico (R$ 19,00/mês)</option>
                 <option value="premium">NUTRIX Premium (R$ 37,00/mês)</option>
               </select>
             </div>
@@ -828,48 +836,62 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E5ECE8]">
-              {users.map((u) => (
-                <tr key={u.uid} className="hover:bg-[#F5F7F5]/50">
-                  <td className="py-3 px-4">
-                    <p className="font-semibold text-[#111B17]">{u.displayName}</p>
-                    <p className="text-[#52635B]">{u.email}</p>
-                  </td>
-                  <td className="py-3 px-4 font-mono uppercase font-semibold text-[#173D32]">
-                    {u.plan === 'premium' ? 'PREMIUM' : 'BÁSICO'}
-                  </td>
-                  <td className="py-3 px-4 text-[#52635B]">{u.subscriptionStatus}</td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums">
-                    {u.weeklyRecipesCount}
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => void handleSetUserSubscription(u, 'free', 'active')}
-                        className="px-2.5 py-1 rounded-lg border border-[#DCE4DF] text-[#173D32] font-medium hover:bg-[#F5F7F5]"
-                      >
-                        Ativar Básico
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleSetUserSubscription(u, 'premium', 'active')}
-                        className="px-2.5 py-1 rounded-lg bg-[#173D32] text-white font-medium hover:bg-[#0F2B23]"
-                      >
-                        Ativar Premium
-                      </button>
-                      {u.subscriptionStatus === 'active' && (
+              {users.map((u) => {
+                const effectivePlan = normalizeEffectivePlan(
+                  u.plan,
+                  u.subscriptionStatus === 'active',
+                );
+                const planLabel =
+                  effectivePlan === 'premium'
+                    ? 'PREMIUM'
+                    : effectivePlan === 'basic'
+                      ? 'BÁSICO'
+                      : 'GRÁTIS';
+                return (
+                  <tr key={u.uid} className="hover:bg-[#F5F7F5]/50">
+                    <td className="py-3 px-4">
+                      <p className="font-semibold text-[#111B17]">{u.displayName}</p>
+                      <p className="text-[#52635B]">{u.email}</p>
+                    </td>
+                    <td className="py-3 px-4 font-mono uppercase font-semibold text-[#173D32]">
+                      {planLabel}
+                    </td>
+                    <td className="py-3 px-4 text-[#52635B]">{u.subscriptionStatus}</td>
+                    <td className="py-3 px-4 text-right font-mono tabular-nums">
+                      {effectivePlan === 'free'
+                        ? `${u.freeRecipesUsed ?? 0}/3 grátis`
+                        : u.weeklyRecipesCount}
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => void handleSetUserSubscription(u, u.plan, 'canceled')}
-                          className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 font-medium hover:bg-red-50"
+                          onClick={() => void handleSetUserSubscription(u, 'basic', 'active')}
+                          className="px-2.5 py-1 rounded-lg border border-[#DCE4DF] text-[#173D32] font-medium hover:bg-[#F5F7F5]"
                         >
-                          Suspender
+                          Ativar Básico
                         </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                        <button
+                          type="button"
+                          onClick={() => void handleSetUserSubscription(u, 'premium', 'active')}
+                          className="px-2.5 py-1 rounded-lg bg-[#173D32] text-white font-medium hover:bg-[#0F2B23]"
+                        >
+                          Ativar Premium
+                        </button>
+                        {u.subscriptionStatus === 'active' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleSetUserSubscription(u, 'free', 'canceled')}
+                            className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 font-medium hover:bg-red-50"
+                          >
+                            Voltar p/ Grátis
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

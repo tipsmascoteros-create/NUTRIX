@@ -1,8 +1,19 @@
-export type PlanType = 'free' | 'premium';
+export type PlanType = 'free' | 'basic' | 'premium';
 export type UserRole = 'user' | 'admin';
 export type SubscriptionStatus = 'none' | 'active' | 'past_due' | 'canceled';
 export type SubscriptionProvider = 'none' | 'stripe' | 'mercadopago' | 'hotmart';
 export type EntitlementStatus = 'active' | 'canceled' | 'refunded';
+
+export const FREE_PLAN_MAX_RECIPES = 3;
+export const FREE_PLAN_MAX_INGREDIENTS = 10;
+
+export function normalizeEffectivePlan(
+  rawPlan: string | null | undefined,
+  hasActivePaidSubscription: boolean,
+): PlanType {
+  if (!hasActivePaidSubscription) return 'free';
+  return rawPlan === 'premium' ? 'premium' : 'basic';
+}
 
 export interface SubscriptionEntitlement {
   id: string;
@@ -85,6 +96,7 @@ export interface UserProfile {
   analyticsConsent: boolean;
   weeklyRecipesCount: number;
   weeklyRecipesResetAt: string;
+  freeRecipesUsed?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -134,6 +146,8 @@ export interface NutritionBreakdown {
   sourceLabel: string;
   isEstimate: boolean;
   matchedRatio: number;
+  needsReview?: boolean;
+  coherenceWarning?: string;
 }
 
 export interface SavedRecipe {

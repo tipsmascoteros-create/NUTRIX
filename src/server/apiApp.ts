@@ -1,9 +1,19 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
+import {
+  FREE_PLAN_MAX_INGREDIENTS,
+  FREE_PLAN_MAX_RECIPES,
+  normalizeEffectivePlan,
+  type PlanType,
+} from '../types/nutrix.js';
 import { GeminiProviderError, nutrixAI } from './aiProvider.js';
 import { verifyFirebaseIdToken, type VerifiedFirebaseUser } from './firebaseTokenVerifier.js';
+import {
+  commitIncrementFreeRecipesUsed,
+  countUserRecipesViaRest,
+  fetchFirestoreEntitlementViaRest,
+  fetchUserDocViaRest,
+  getFirestoreRuntimeConfig,
+} from './firestoreRest.js';
 import {
   cancelStripeSubscription,
   createMercadoPagoSubscription,
@@ -19,48 +29,21 @@ import {
   verifyMercadoPagoWebhookSignature,
 } from './payments.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-
-const DEFAULT_FIREBASE_PROJECT_ID = 'gen-lang-client-0038116349';
-
-function resolveFirebaseProjectId(): string {
-  if (process.env.FIREBASE_PROJECT_ID) {
-    return process.env.FIREBASE_PROJECT_ID;
-  }
-
-  const candidatePaths = [
-    path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(__dirname, '../../firebase-applet-config.json'),
-    path.resolve(__dirname, '../firebase-applet-config.json'),
-    path.resolve(__dirname, 'firebase-applet-config.json'),
-  ];
-
-  for (const configPath of candidatePaths) {
-    try {
-      if (fs.existsSync(configPath)) {
-        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { projectId?: string };
-        if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
-          return parsed.projectId;
-        }
-      }
-    } catch {
-      // Try next candidate path
-    }
-  }
-
-  return DEFAULT_FIREBASE_PROJECT_ID;
-}
-
-const firebaseProjectId = resolveFirebaseProjectId();
+const BOOTSTRAPPED_ADMIN_EMAIL = 'sangarvall@gmail.com';
+const { projectId: firebaseProjectId } = getFirestoreRuntimeConfig();
 
 interface AuthRequest extends Request {
   user?: VerifiedFirebaseUser;
+  idToken?: string;
 }
 
 // Technical daily AI usage safeguard per user (transparent protection against abuse)
 const dailyAiUsage = new Map<string, { date: string; count: number }>();
 const DEFAULT_DAILY_AI_CAP = 60;
+
+// Defense-in-depth in-memory floor + in-flight reservation against parallel race bypass on free plan
+const freeRecipeFloorByUid = new Map<string, number>();
+const inFlightFreeByUid = new Map<string, number>();
 
 function checkAndIncrementAiCap(uid: string): { allowed: boolean; count: number; limit: number } {
   const today = new Date().toISOString().slice(0, 10);
@@ -86,11 +69,84 @@ async function requireAuth(req: AuthRequest, res: Response, next: NextFunction) 
   try {
     const decoded = await verifyFirebaseIdToken(idToken, firebaseProjectId);
     req.user = decoded;
+    req.idToken = idToken;
     next();
   } catch (error) {
     console.error('Firebase token verification failed:', error);
     res.status(401).json({ error: 'Token de autenticação inválido ou expirado.' });
   }
+}
+
+interface ResolvedServerAccess {
+  plan: PlanType;
+  isAdmin: boolean;
+  freeRecipesUsed: number;
+  userDocExists: boolean;
+}
+
+async function resolveServerUserAccess(req: AuthRequest): Promise<ResolvedServerAccess> {
+  const user = req.user!;
+  const idToken = req.idToken!;
+  const normalizedEmail = String(user.email || '').trim().toLowerCase();
+  const emailVerified = Boolean(user.email_verified);
+
+  if (emailVerified && normalizedEmail === BOOTSTRAPPED_ADMIN_EMAIL) {
+    return { plan: 'premium', isAdmin: true, freeRecipesUsed: 0, userDocExists: true };
+  }
+
+  const [userDoc, fsEntitlement, hotmartEntitlement] = await Promise.all([
+    fetchUserDocViaRest(user.uid, idToken),
+    emailVerified && normalizedEmail
+      ? fetchFirestoreEntitlementViaRest(normalizedEmail, idToken)
+      : Promise.resolve(null),
+    emailVerified && normalizedEmail
+      ? lookupHotmartEntitlementForEmail(normalizedEmail).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+
+  if (userDoc?.role === 'admin' && emailVerified) {
+    return { plan: 'premium', isAdmin: true, freeRecipesUsed: 0, userDocExists: true };
+  }
+
+  let effectivePlan: PlanType = 'free';
+  if (userDoc?.subscriptionStatus === 'active') {
+    effectivePlan = normalizeEffectivePlan(userDoc.plan, true);
+  } else if (fsEntitlement?.status === 'active') {
+    effectivePlan = normalizeEffectivePlan(fsEntitlement.plan, true);
+  } else if (hotmartEntitlement?.active && hotmartEntitlement.plan) {
+    effectivePlan = normalizeEffectivePlan(hotmartEntitlement.plan, true);
+  }
+
+  let freeRecipesUsed = 0;
+  if (effectivePlan === 'free') {
+    if (typeof userDoc?.freeRecipesUsed === 'number') {
+      freeRecipesUsed = Math.max(0, Math.floor(userDoc.freeRecipesUsed));
+    } else if (userDoc?.exists) {
+      // Legacy user doc created before freeRecipesUsed existed: fallback to existing saved recipes count
+      freeRecipesUsed = await countUserRecipesViaRest(user.uid, idToken);
+    }
+    const memFloor = freeRecipeFloorByUid.get(user.uid) || 0;
+    freeRecipesUsed = Math.max(freeRecipesUsed, memFloor);
+  }
+
+  return {
+    plan: effectivePlan,
+    isAdmin: false,
+    freeRecipesUsed,
+    userDocExists: Boolean(userDoc?.exists),
+  };
+}
+
+function requireVerifiedEmailForAi(req: AuthRequest, res: Response): boolean {
+  if (!req.user?.email_verified) {
+    res.status(403).json({
+      error:
+        'Confirme seu e-mail antes de usar o Chef NUTRIX. Verifique sua caixa de entrada e clique no link de confirmação.',
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+    return false;
+  }
+  return true;
 }
 
 export function createApiApp(): Express {
@@ -273,7 +329,7 @@ export function createApiApp(): Express {
   app.get('/api/admin/hotmart-entitlements', requireAuth, (req: AuthRequest, res) => {
     const email = String(req.user?.email || '').toLowerCase();
     const verified = Boolean(req.user?.email_verified);
-    if (!verified || email !== 'sangarvall@gmail.com') {
+    if (!verified || email !== BOOTSTRAPPED_ADMIN_EMAIL) {
       res.status(403).json({ error: 'Acesso restrito a administradores.' });
       return;
     }
@@ -293,11 +349,35 @@ export function createApiApp(): Express {
     res.status(502).json({ error: message });
   }
 
-  // --- AI Routes (Protected by Firebase Auth + Technical Usage Cap) ---
+  // --- AI Routes (Protected by Firebase Auth + Verified Email + Server-Side Plan & Quota Enforcement) ---
 
   app.post('/api/ai/recipes', requireAuth, async (req: AuthRequest, res) => {
+    const uid = req.user!.uid;
+    let reservedFreeSlot = false;
+
     try {
-      const cap = checkAndIncrementAiCap(req.user!.uid);
+      if (!requireVerifiedEmailForAi(req, res)) return;
+
+      const access = await resolveServerUserAccess(req);
+
+      // Server-side lifetime free quota check (3 recipes total, persisted in Firestore by uid)
+      if (access.plan === 'free') {
+        const inFlight = inFlightFreeByUid.get(uid) || 0;
+        if (access.freeRecipesUsed + inFlight >= FREE_PLAN_MAX_RECIPES) {
+          res.status(403).json({
+            error:
+              'Você usou suas 3 receitas grátis 🎉 Continue cozinhando com o que tem em casa por menos de R$ 0,65 por dia.',
+            code: 'FREE_LIMIT_REACHED',
+            freeRecipesUsed: FREE_PLAN_MAX_RECIPES,
+            freeRecipesLimit: FREE_PLAN_MAX_RECIPES,
+          });
+          return;
+        }
+        inFlightFreeByUid.set(uid, inFlight + 1);
+        reservedFreeSlot = true;
+      }
+
+      const cap = checkAndIncrementAiCap(uid);
       if (!cap.allowed) {
         res.status(429).json({
           error: `Limite técnico diário de proteção atingido (${cap.limit} gerações hoje). Tente novamente amanhã.`,
@@ -317,8 +397,18 @@ export function createApiApp(): Express {
         count = 2,
       } = req.body || {};
 
+      const safePantry = Array.isArray(pantryItems)
+        ? access.plan === 'free'
+          ? pantryItems.slice(0, FREE_PLAN_MAX_INGREDIENTS)
+          : pantryItems.slice(0, 80)
+        : [];
+      const effectiveCount =
+        access.plan === 'free'
+          ? 1
+          : Math.min(3, Math.max(1, Number(count) || 2));
+
       const recipes = await nutrixAI.generateRecipes({
-        pantryItems: Array.isArray(pantryItems) ? pantryItems : [],
+        pantryItems: safePantry,
         profile,
         customPrompt: typeof customPrompt === 'string' ? customPrompt.slice(0, 400) : '',
         filters: Array.isArray(filters) ? filters.map(String).slice(0, 12) : [],
@@ -326,18 +416,52 @@ export function createApiApp(): Express {
         maxPrepTimeMin: maxPrepTimeMin ? Number(maxPrepTimeMin) : undefined,
         onlyAvailableIngredients: Boolean(onlyAvailableIngredients),
         prioritizeExpiring: Boolean(prioritizeExpiring),
-        count: Math.min(3, Math.max(1, Number(count) || 2)),
+        count: effectiveCount,
       });
 
-      res.json({ recipes, dailyUsage: { count: cap.count, limit: cap.limit } });
+      let nextFreeRecipesUsed = access.freeRecipesUsed;
+      if (access.plan === 'free') {
+        nextFreeRecipesUsed = access.freeRecipesUsed + 1;
+        freeRecipeFloorByUid.set(uid, nextFreeRecipesUsed);
+        if (access.userDocExists && req.idToken) {
+          await commitIncrementFreeRecipesUsed(uid, nextFreeRecipesUsed, req.idToken);
+        }
+      }
+
+      res.json({
+        recipes,
+        plan: access.plan,
+        freeRecipesUsed: nextFreeRecipesUsed,
+        freeRecipesLimit: FREE_PLAN_MAX_RECIPES,
+        dailyUsage: { count: cap.count, limit: cap.limit },
+      });
     } catch (error) {
       console.error('AI /api/ai/recipes error:', error);
       sendAiError(res, error, 'Erro ao gerar receitas no Chef NUTRIX.');
+    } finally {
+      if (reservedFreeSlot) {
+        const cur = inFlightFreeByUid.get(uid) || 1;
+        if (cur <= 1) inFlightFreeByUid.delete(uid);
+        else inFlightFreeByUid.set(uid, cur - 1);
+      }
     }
   });
 
   app.post('/api/ai/recognize-photo', requireAuth, async (req: AuthRequest, res) => {
     try {
+      if (!requireVerifiedEmailForAi(req, res)) return;
+
+      const access = await resolveServerUserAccess(req);
+      if (access.plan !== 'premium') {
+        res.status(403).json({
+          error:
+            'O reconhecimento de ingredientes por foto da geladeira está disponível no plano NUTRIX Premium.',
+          code: 'PLAN_LOCKED',
+          requiredPlan: 'premium',
+        });
+        return;
+      }
+
       const cap = checkAndIncrementAiCap(req.user!.uid);
       if (!cap.allowed) {
         res.status(429).json({
@@ -364,6 +488,19 @@ export function createApiApp(): Express {
 
   app.post('/api/ai/meal-plan', requireAuth, async (req: AuthRequest, res) => {
     try {
+      if (!requireVerifiedEmailForAi(req, res)) return;
+
+      const access = await resolveServerUserAccess(req);
+      if (access.plan !== 'premium') {
+        res.status(403).json({
+          error:
+            'O planejamento alimentar semanal automático está disponível no plano NUTRIX Premium.',
+          code: 'PLAN_LOCKED',
+          requiredPlan: 'premium',
+        });
+        return;
+      }
+
       const cap = checkAndIncrementAiCap(req.user!.uid);
       if (!cap.allowed) {
         res.status(429).json({
@@ -374,7 +511,7 @@ export function createApiApp(): Express {
 
       const { pantryItems = [], profile = {}, servings = 2, weekKey = '' } = req.body || {};
       const result = await nutrixAI.generateWeeklyMealPlan({
-        pantryItems: Array.isArray(pantryItems) ? pantryItems : [],
+        pantryItems: Array.isArray(pantryItems) ? pantryItems.slice(0, 80) : [],
         profile,
         servings: Math.max(1, Math.min(12, Number(servings) || 2)),
         weekKey: String(weekKey).slice(0, 20),
@@ -389,6 +526,19 @@ export function createApiApp(): Express {
 
   app.post('/api/ai/economy-tips', requireAuth, async (req: AuthRequest, res) => {
     try {
+      if (!requireVerifiedEmailForAi(req, res)) return;
+
+      const access = await resolveServerUserAccess(req);
+      if (access.plan !== 'premium') {
+        res.status(403).json({
+          error:
+            'A análise inteligente de economia e substituições está disponível no plano NUTRIX Premium.',
+          code: 'PLAN_LOCKED',
+          requiredPlan: 'premium',
+        });
+        return;
+      }
+
       const cap = checkAndIncrementAiCap(req.user!.uid);
       if (!cap.allowed) {
         res.status(429).json({
@@ -399,7 +549,7 @@ export function createApiApp(): Express {
 
       const { pantryItems = [], profile = {}, spentThisWeekBrl = 0 } = req.body || {};
       const result = await nutrixAI.analyzeEconomy({
-        pantryItems: Array.isArray(pantryItems) ? pantryItems : [],
+        pantryItems: Array.isArray(pantryItems) ? pantryItems.slice(0, 80) : [],
         profile,
         spentThisWeekBrl: Number(spentThisWeekBrl) || 0,
       });

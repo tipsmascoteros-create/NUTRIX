@@ -106,9 +106,7 @@ export function AuthModal({
           return;
         }
         await registerWithEmail(name, email, password);
-        setInfo(
-          'Conta grátis criada! Enviamos um link de verificação para o seu e-mail. Confirme seu e-mail para liberar suas 3 receitas grátis.',
-        );
+        onClose();
       } else {
         await signInWithEmail(email, password);
         onClose();

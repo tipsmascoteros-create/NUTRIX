@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
+  getAdditionalUserInfo,
   getAuth,
   GoogleAuthProvider,
   sendEmailVerification,
@@ -12,10 +13,12 @@ import {
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { trackCompleteRegistrationOnce } from './checkoutLinks.ts';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+auth.languageCode = 'pt-BR';
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
@@ -86,23 +89,36 @@ export function handleFirestoreError(
 }
 
 export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+  auth.languageCode = 'pt-BR';
+  const cred = await signInWithPopup(auth, googleProvider);
+  if (getAdditionalUserInfo(cred)?.isNewUser) {
+    trackCompleteRegistrationOnce(cred.user.uid);
+  }
+  return cred;
 }
 
 export async function signInWithEmail(email: string, password: string) {
+  auth.languageCode = 'pt-BR';
   return signInWithEmailAndPassword(auth, email.trim(), password);
 }
 
 export async function registerWithEmail(name: string, email: string, password: string) {
+  auth.languageCode = 'pt-BR';
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+  // Fire Meta Pixel CompleteRegistration immediately after account creation,
+  // independent of Firestore writes or email verification.
+  trackCompleteRegistrationOnce(cred.user.uid);
   if (name.trim()) {
-    await updateProfile(cred.user, { displayName: name.trim().slice(0, 100) });
+    await updateProfile(cred.user, { displayName: name.trim().slice(0, 100) }).catch(() => {});
   }
-  await sendEmailVerification(cred.user);
+  await sendEmailVerification(cred.user).catch((err) => {
+    console.warn('Falha ao enviar e-mail de verificação inicial:', err);
+  });
   return cred;
 }
 
 export async function resetUserPassword(email: string) {
+  auth.languageCode = 'pt-BR';
   return sendPasswordResetEmail(auth, email.trim());
 }
 
@@ -110,6 +126,7 @@ export async function resendVerificationEmail() {
   if (!auth.currentUser) {
     throw new Error('Nenhuma sessão ativa encontrada.');
   }
+  auth.languageCode = 'pt-BR';
   await sendEmailVerification(auth.currentUser);
 }
 

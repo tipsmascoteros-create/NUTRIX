@@ -33,6 +33,7 @@ import {
   type UserProfile,
   type WeeklyMealPlan,
 } from '../types/nutrix.ts';
+import { trackCompleteRegistrationOnce } from './checkoutLinks.ts';
 import { db, handleFirestoreError, OperationType } from './firebase.ts';
 import { getCurrentIsoWeekKey } from './formatters.ts';
 
@@ -83,9 +84,7 @@ export async function logAnalyticsEvent(params: {
       if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
         const isBasicTarget = (params.metadata || '').includes('target:basic');
         const value = isBasicTarget ? 19 : 37;
-        if (params.eventName === 'signup_completed') {
-          window.fbq('track', 'CompleteRegistration', { content_name: 'NUTRIX' });
-        } else if (params.eventName === 'checkout_started') {
+        if (params.eventName === 'checkout_started') {
           window.fbq('track', 'InitiateCheckout', { currency: 'BRL', value });
         }
         window.fbq('trackCustom', params.eventName, { plan: params.plan });
@@ -146,6 +145,8 @@ export async function ensureUserProfile(params: {
       updatedAt: serverTimestamp(),
     };
 
+    // Ensure Meta Pixel CompleteRegistration is sent once per UID even if signup happened outside AuthModal
+    trackCompleteRegistrationOnce(params.uid);
     await setDoc(userRef, newProfile);
     await logAnalyticsEvent({
       userId: params.uid,

@@ -4,6 +4,7 @@ import {
   ChefHat,
   Clock,
   Heart,
+  Mail,
   Minus,
   Plus,
   ShoppingCart,
@@ -40,6 +41,13 @@ interface ChefAiModuleProps {
   config: AppConfig;
   pantry: PantryItem[];
   recipes: SavedRecipe[];
+  emailVerified?: boolean;
+  userEmail?: string;
+  resendingVerification?: boolean;
+  checkingVerification?: boolean;
+  verificationFeedback?: string;
+  onResendVerification?: () => void;
+  onConfirmVerification?: () => void;
   initialPrioritizeExpiring?: boolean;
   initialRecipeId?: string | null;
   onOpenUpgrade: (reason: string) => void;
@@ -100,6 +108,13 @@ export function ChefAiModule({
   config,
   pantry,
   recipes,
+  emailVerified = true,
+  userEmail = '',
+  resendingVerification = false,
+  checkingVerification = false,
+  verificationFeedback = '',
+  onResendVerification,
+  onConfirmVerification,
   initialPrioritizeExpiring = false,
   initialRecipeId = null,
   onOpenUpgrade,
@@ -176,6 +191,13 @@ export function ChefAiModule({
     e?.preventDefault();
     setError('');
     setToast('');
+
+    if (!emailVerified) {
+      setError(
+        'Enviamos um link para seu e-mail. Confirme para liberar suas 3 receitas grátis e clique em "Já confirmei" acima.',
+      );
+      return;
+    }
 
     if (isFree && freeUsed >= FREE_PLAN_MAX_RECIPES) {
       onOpenFreeLimit();
@@ -408,6 +430,54 @@ export function ChefAiModule({
           </div>
         )}
       </div>
+
+      {/* Email Verification Notice (non-blocking, right on Chef screen) */}
+      {!emailVerified && (
+        <div className="rounded-2xl bg-[#E7EFEA] border-2 border-[#173D32] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-[#173D32] text-[#C3F28B] flex items-center justify-center shrink-0">
+              <Mail className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <p className="font-display text-base font-bold text-[#111B17] leading-snug">
+                Enviamos um link para seu e-mail. Confirme para liberar suas 3 receitas grátis
+              </p>
+              {userEmail && (
+                <p className="text-xs text-[#455750]">
+                  Verifique a caixa de entrada (ou spam) de <strong>{userEmail}</strong>.
+                </p>
+              )}
+              {verificationFeedback && (
+                <p className="text-xs font-semibold text-[#173D32] pt-0.5">
+                  {verificationFeedback}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+            {onResendVerification && (
+              <button
+                type="button"
+                disabled={resendingVerification}
+                onClick={onResendVerification}
+                className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl border border-[#173D32] bg-white text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                {resendingVerification ? 'Reenviando...' : 'Reenviar e-mail'}
+              </button>
+            )}
+            {onConfirmVerification && (
+              <button
+                type="button"
+                disabled={checkingVerification}
+                onClick={onConfirmVerification}
+                className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] transition-colors disabled:opacity-60 whitespace-nowrap"
+              >
+                {checkingVerification ? 'Verificando...' : 'Já confirmei'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Generator Controls */}
       <form

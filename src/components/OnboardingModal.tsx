@@ -12,7 +12,8 @@ import type { PantryItem, SavedRecipe, UserProfile } from '../types/nutrix.ts';
 
 interface OnboardingModalProps {
   profile: UserProfile;
-  onComplete: (result?: { openChefWithRecipeId?: string }) => void;
+  emailVerified?: boolean;
+  onComplete: (result?: { openChefWithRecipeId?: string; openChef?: boolean }) => void;
 }
 
 const POPULAR_INGREDIENTS = [
@@ -32,7 +33,11 @@ const POPULAR_INGREDIENTS = [
 
 const QUICK_RESTRICTIONS = ['Sem lactose', 'Sem glúten', 'Vegetariano'];
 
-export function OnboardingModal({ profile, onComplete }: OnboardingModalProps) {
+export function OnboardingModal({
+  profile,
+  emailVerified = true,
+  onComplete,
+}: OnboardingModalProps) {
   const [selectedIngredients, setSelectedIngredients] = useState<string[]>([]);
   const [customInput, setCustomInput] = useState('');
   const [restrictions, setRestrictions] = useState<string[]>(profile.restrictions || []);
@@ -157,6 +162,16 @@ export function OnboardingModal({ profile, onComplete }: OnboardingModalProps) {
           metadata: finalList.slice(0, 5).join(', '),
           analyticsConsent: profile.analyticsConsent,
         });
+      }
+
+      if (!emailVerified) {
+        await updateUserProfileFields(profile.uid, {
+          restrictions,
+          onboardingCompleted: true,
+          lgpdConsentAt: new Date().toISOString().slice(0, 30),
+        });
+        onComplete({ openChef: true });
+        return;
       }
 
       setStatusMessage('Chef NUTRIX criando sua 1ª receita grátis...');
@@ -373,10 +388,14 @@ export function OnboardingModal({ profile, onComplete }: OnboardingModalProps) {
               <ChefHat className="w-4 h-4 text-[#C3F28B]" />
               <span>
                 {submitting
-                  ? 'Preparando sua receita...'
-                  : profile.plan === 'free'
-                    ? 'Gerar minha 1ª receita grátis'
-                    : 'Gerar minha 1ª receita agora'}
+                  ? emailVerified
+                    ? 'Preparando sua receita...'
+                    : 'Salvando seus ingredientes...'
+                  : !emailVerified
+                    ? 'Salvar ingredientes e ir para o Chef'
+                    : profile.plan === 'free'
+                      ? 'Gerar minha 1ª receita grátis'
+                      : 'Gerar minha 1ª receita agora'}
               </span>
               {!submitting && <ArrowRight className="w-4 h-4 text-[#C3F28B]" />}
             </button>

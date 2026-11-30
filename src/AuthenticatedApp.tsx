@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Lock,
   LogOut,
+  Mail,
   Package,
   Shield,
   User as UserIcon,
@@ -112,9 +113,11 @@ function NutrixWorkspace({
   const [resendingVerification, setResendingVerification] = useState(false);
   const [verificationFeedback, setVerificationFeedback] = useState('');
   const [checkingVerification, setCheckingVerification] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
 
   const isAdmin = Boolean(
-    fbUser?.emailVerified &&
+    emailVerified &&
+      fbUser &&
       (fbUser.email === BOOTSTRAPPED_ADMIN_EMAIL || profile?.role === 'admin'),
   );
 
@@ -187,11 +190,13 @@ function NutrixWorkspace({
         } catch {
           // ignore storage errors
         }
+        setEmailVerified(false);
         setProfile(null);
         setFirestoreEntitlement(null);
         setServerEntitlement(null);
         setEntitlementChecked(false);
         setEntitlementStatusMsg('');
+        setVerificationFeedback('');
         setPantry([]);
         setRecipes([]);
         setMealPlan(null);
@@ -208,11 +213,7 @@ function NutrixWorkspace({
         // ignore storage errors
       }
 
-      if (!user.emailVerified) {
-        setAuthReady(true);
-        return;
-      }
-
+      setEmailVerified(Boolean(user.emailVerified));
       setEntitlementChecked(false);
       try {
         const [ensured, appCfg] = await Promise.all([
@@ -225,7 +226,11 @@ function NutrixWorkspace({
         ]);
         setProfile(ensured);
         setConfig(appCfg);
-        await verifyEntitlements(user.email || '');
+        if (user.emailVerified) {
+          await verifyEntitlements(user.email || '');
+        } else {
+          setEntitlementChecked(true);
+        }
       } catch (err) {
         console.error('Failed to bootstrap profile:', err);
         setEntitlementChecked(true);
@@ -306,9 +311,9 @@ function NutrixWorkspace({
     };
   }, [profile, accessState]);
 
-  // 2. Real-time Firestore listeners (attached for all authenticated + email-verified users, including Plano Grátis)
+  // 2. Real-time Firestore listeners (attached for all authenticated users, including newly registered email accounts)
   useEffect(() => {
-    if (!authReady || !fbUser || !fbUser.emailVerified || !profile) return;
+    if (!authReady || !fbUser || !profile) return;
     const uid = fbUser.uid;
 
     // Always listen to own user doc so Admin/server updates (plan, freeRecipesUsed) reflect in real time
@@ -457,98 +462,56 @@ function NutrixWorkspace({
     [effectiveProfile],
   );
 
+  const handleConfirmEmailCheck = useCallback(async () => {
+    if (!fbUser) return;
+    setCheckingVerification(true);
+    setVerificationFeedback('');
+    try {
+      await fbUser.reload();
+      if (auth.currentUser?.emailVerified) {
+        await auth.currentUser.getIdToken(true);
+        setEmailVerified(true);
+        setVerificationFeedback('E-mail confirmado! Suas 3 receitas grátis já estão liberadas.');
+        await verifyEntitlements(auth.currentUser.email || '');
+      } else {
+        setVerificationFeedback(
+          'Seu e-mail ainda não foi confirmado. Clique no link enviado para sua caixa de entrada (ou spam) e tente novamente.',
+        );
+      }
+    } catch {
+      setVerificationFeedback(
+        'Não foi possível verificar agora. Recarregue a página ou tente novamente em alguns segundos.',
+      );
+    } finally {
+      setCheckingVerification(false);
+    }
+  }, [fbUser, verifyEntitlements]);
+
+  const handleResendEmail = useCallback(async () => {
+    if (!fbUser) return;
+    setResendingVerification(true);
+    setVerificationFeedback('');
+    try {
+      await resendVerificationEmail();
+      setVerificationFeedback(
+        `Novo link de verificação enviado para ${fbUser.email}. Confira também a caixa de spam.`,
+      );
+    } catch {
+      setVerificationFeedback(
+        'Aguarde alguns instantes antes de solicitar outro e-mail de verificação.',
+      );
+    } finally {
+      setResendingVerification(false);
+    }
+  }, [fbUser]);
+
   // Loading boot state
-  if (!authReady || (fbUser && fbUser.emailVerified && profile && !entitlementChecked)) {
+  if (!authReady || (fbUser && emailVerified && profile && !entitlementChecked)) {
     return (
       <div className="min-h-screen bg-[#F5F7F5] flex items-center justify-center">
         <div className="text-center space-y-2">
           <p className="font-display text-2xl font-bold text-[#173D32]">NUTRIX</p>
           <p className="text-xs text-[#52635B]">Carregando sua conta...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Signed-in via email/password but awaiting email verification
-  if (fbUser && !fbUser.emailVerified) {
-    const handleConfirmEmailCheck = async () => {
-      setCheckingVerification(true);
-      setVerificationFeedback('');
-      try {
-        await fbUser.reload();
-        if (auth.currentUser?.emailVerified) {
-          await auth.currentUser.getIdToken(true);
-          window.location.reload();
-        } else {
-          setVerificationFeedback(
-            'Seu e-mail ainda não foi confirmado. Clique no link enviado para sua caixa de entrada (ou spam) e tente novamente.',
-          );
-        }
-      } catch {
-        window.location.reload();
-      } finally {
-        setCheckingVerification(false);
-      }
-    };
-
-    const handleResendEmail = async () => {
-      setResendingVerification(true);
-      setVerificationFeedback('');
-      try {
-        await resendVerificationEmail();
-        setVerificationFeedback(
-          `Novo link de verificação enviado para ${fbUser.email}. Verifique também a caixa de spam.`,
-        );
-      } catch {
-        setVerificationFeedback(
-          'Aguarde alguns instantes antes de solicitar outro e-mail de verificação.',
-        );
-      } finally {
-        setResendingVerification(false);
-      }
-    };
-
-    return (
-      <div className="min-h-screen bg-[#F5F7F5] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white border border-[#DCE4DF] rounded-2xl p-8 text-center space-y-4">
-          <p className="font-display text-2xl font-bold text-[#173D32]">NUTRIX</p>
-          <h1 className="font-display text-xl font-semibold text-[#111B17]">
-            Confirme seu e-mail para liberar suas 3 receitas grátis
-          </h1>
-          <p className="text-sm text-[#455750] leading-relaxed">
-            Enviamos um link de verificação para <strong>{fbUser.email}</strong>. Confirme seu
-            e-mail para liberar o Chef NUTRIX e proteger seus dados (LGPD).
-          </p>
-          {verificationFeedback && (
-            <div className="p-3 rounded-xl bg-[#F5F7F5] border border-[#DCE4DF] text-xs text-[#173D32]">
-              {verificationFeedback}
-            </div>
-          )}
-          <div className="flex flex-col gap-2.5 pt-2">
-            <button
-              type="button"
-              disabled={checkingVerification}
-              onClick={() => void handleConfirmEmailCheck()}
-              className="w-full py-2.5 rounded-xl bg-[#173D32] text-white text-sm font-semibold hover:bg-[#0F2B23] disabled:opacity-60"
-            >
-              {checkingVerification ? 'Verificando...' : 'Já confirmei meu e-mail'}
-            </button>
-            <button
-              type="button"
-              disabled={resendingVerification}
-              onClick={() => void handleResendEmail()}
-              className="w-full py-2.5 rounded-xl border border-[#173D32] text-xs font-semibold text-[#173D32] hover:bg-[#F5F7F5] disabled:opacity-60"
-            >
-              {resendingVerification ? 'Reenviando...' : 'Reenviar e-mail de verificação'}
-            </button>
-            <button
-              type="button"
-              onClick={() => logoutUser()}
-              className="w-full py-2.5 rounded-xl border border-[#DCE4DF] text-xs font-medium text-[#52635B]"
-            >
-              Sair desta conta
-            </button>
-          </div>
         </div>
       </div>
     );
@@ -766,6 +729,48 @@ function NutrixWorkspace({
         </header>
 
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 pb-24 lg:pb-10">
+          {!emailVerified && safeActiveTab !== 'chef' && (
+            <div className="mb-5 rounded-2xl bg-[#E7EFEA] border border-[#173D32]/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#173D32] text-[#C3F28B] flex items-center justify-center shrink-0 mt-0.5">
+                  <Mail className="w-4 h-4" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-[#111B17] leading-snug">
+                    Enviamos um link para seu e-mail. Confirme para liberar suas 3 receitas grátis
+                  </p>
+                  {fbUser.email && (
+                    <p className="text-xs text-[#455750]">
+                      Verifique a caixa de entrada ou spam de <strong>{fbUser.email}</strong>. Você
+                      já pode montar sua despensa normalmente enquanto isso.
+                    </p>
+                  )}
+                  {verificationFeedback && (
+                    <p className="text-xs font-medium text-[#173D32]">{verificationFeedback}</p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={resendingVerification}
+                  onClick={() => void handleResendEmail()}
+                  className="px-3.5 py-2 rounded-xl border border-[#173D32] bg-white text-[#173D32] text-xs font-semibold hover:bg-[#F5F7F5] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {resendingVerification ? 'Reenviando...' : 'Reenviar e-mail'}
+                </button>
+                <button
+                  type="button"
+                  disabled={checkingVerification}
+                  onClick={() => void handleConfirmEmailCheck()}
+                  className="px-3.5 py-2 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] disabled:opacity-60 whitespace-nowrap"
+                >
+                  {checkingVerification ? 'Verificando...' : 'Já confirmei'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {safeActiveTab === 'dashboard' && (
             <DashboardHome
               profile={effectiveProfile}
@@ -802,6 +807,13 @@ function NutrixWorkspace({
               config={config}
               pantry={pantry}
               recipes={recipes}
+              emailVerified={emailVerified}
+              userEmail={fbUser.email || ''}
+              resendingVerification={resendingVerification}
+              checkingVerification={checkingVerification}
+              verificationFeedback={verificationFeedback}
+              onResendVerification={() => void handleResendEmail()}
+              onConfirmVerification={() => void handleConfirmEmailCheck()}
               initialPrioritizeExpiring={prioritizeExpiringInChef}
               initialRecipeId={initialChefRecipeId}
               onOpenUpgrade={openUpgrade}
@@ -888,9 +900,12 @@ function NutrixWorkspace({
       {!effectiveProfile.onboardingCompleted && (
         <OnboardingModal
           profile={effectiveProfile}
+          emailVerified={emailVerified}
           onComplete={(result) => {
             if (result?.openChefWithRecipeId) {
               setInitialChefRecipeId(result.openChefWithRecipeId);
+              setActiveTab('chef');
+            } else if (result?.openChef) {
               setActiveTab('chef');
             }
           }}

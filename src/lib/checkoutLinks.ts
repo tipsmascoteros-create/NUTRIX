@@ -48,3 +48,46 @@ export function trackFreeTrialLead(): void {
     window.fbq('track', 'Lead');
   }
 }
+
+const sentCompleteRegistrationUids = new Set<string>();
+
+/**
+ * Fires Meta Pixel CompleteRegistration at most once per Firebase user UID,
+ * completely independent of Firestore writes or email verification.
+ */
+export function trackCompleteRegistrationOnce(uid: string): void {
+  const cleanUid = (uid || '').trim();
+  if (!cleanUid || typeof window === 'undefined') return;
+  if (sentCompleteRegistrationUids.has(cleanUid)) return;
+
+  const storageKey = `nutrix_cr_sent_${cleanUid}`;
+  try {
+    if (window.localStorage.getItem(storageKey) === '1') {
+      sentCompleteRegistrationUids.add(cleanUid);
+      return;
+    }
+  } catch {
+    // Ignore storage errors (e.g., private browsing)
+  }
+
+  sentCompleteRegistrationUids.add(cleanUid);
+  try {
+    window.localStorage.setItem(storageKey, '1');
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (typeof window.fbq === 'function') {
+    window.fbq(
+      'track',
+      'CompleteRegistration',
+      {
+        content_name: 'NUTRIX',
+        status: 'free',
+      },
+      {
+        eventID: cleanUid,
+      },
+    );
+  }
+}

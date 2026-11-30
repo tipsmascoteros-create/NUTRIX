@@ -30,7 +30,7 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isVerified() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isAdmin() {
@@ -506,7 +506,7 @@ service cloud.firestore {
     match /analyticsEvents/{eventId} {
       allow get: if isValidId(eventId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if isValidId(eventId) && isVerified() &&
+      allow create: if isValidId(eventId) && isSignedIn() &&
         isValidAnalyticsEvent(incoming()) &&
         incoming().createdAt == request.time;
     }

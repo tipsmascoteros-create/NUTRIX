@@ -139,80 +139,78 @@ function LockIcon({ className }: { className?: string }) {
 }
 
 function DeferredDemoVideo() {
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [shouldLoad, setShouldLoad] = useState(false);
+  const isVisibleRef = useRef(false);
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    const video = videoRef.current;
+    if (!video) return;
+
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+
+    const tryPlay = () => {
+      video.muted = true;
+      video.defaultMuted = true;
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
+    };
 
     if (typeof IntersectionObserver === 'undefined') {
-      setShouldLoad(true);
+      isVisibleRef.current = true;
+      tryPlay();
       return;
     }
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldLoad(true);
-          observer.disconnect();
+        const entry = entries[0];
+        if (!entry) return;
+        isVisibleRef.current = entry.isIntersecting;
+        if (entry.isIntersecting) {
+          tryPlay();
+        } else {
+          video.pause();
         }
       },
-      { rootMargin: '250px 0px' },
+      { threshold: 0.3 },
     );
 
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+    const handleCanPlay = () => {
+      if (isVisibleRef.current && video.paused) {
+        tryPlay();
+      }
+    };
 
-  useEffect(() => {
-    if (!shouldLoad) return;
-    const video = videoRef.current;
-    if (!video) return;
-    video.muted = true;
-    video.defaultMuted = true;
-    const playPromise = video.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch(() => {
-        // Autoplay may be deferred by power-saving mode; poster remains visible.
-      });
-    }
-  }, [shouldLoad]);
+    observer.observe(video);
+    video.addEventListener('canplay', handleCanPlay);
+
+    return () => {
+      observer.disconnect();
+      video.removeEventListener('canplay', handleCanPlay);
+    };
+  }, []);
 
   return (
     <figure className="mt-8 flex flex-col items-center">
-      <div
-        ref={containerRef}
-        className="w-[80%] max-w-[360px] mx-auto rounded-[28px] overflow-hidden border-[5px] border-[#111B17]/90 bg-[#173D32] shadow-[0_20px_50px_rgba(17,27,23,0.18)]"
-      >
-        {shouldLoad ? (
-          <video
-            ref={videoRef}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            poster="/media/nutrix-demo-poster.webp"
-            width={720}
-            height={1280}
-            aria-label="Demonstração real do Chef NUTRIX"
-            className="w-full aspect-[9/16] object-cover block"
-          >
-            <source src="/media/nutrix-demo.mp4" type="video/mp4" />
-          </video>
-        ) : (
-          <img
-            src="/media/nutrix-demo-poster.webp"
-            alt="Demonstração real do Chef NUTRIX"
-            width={720}
-            height={1280}
-            loading="lazy"
-            decoding="async"
-            className="w-full aspect-[9/16] object-cover block"
-          />
-        )}
+      <div className="w-[80%] max-w-[360px] mx-auto rounded-[28px] overflow-hidden border-[5px] border-[#111B17]/90 bg-[#173D32] shadow-[0_20px_50px_rgba(17,27,23,0.18)]">
+        <video
+          ref={videoRef}
+          src="/media/nutrix-demo.mp4"
+          autoPlay
+          muted
+          loop
+          playsInline
+          preload="metadata"
+          poster="/media/nutrix-demo-poster.webp"
+          width={720}
+          height={1280}
+          aria-label="Demonstração real do Chef NUTRIX"
+          className="w-full aspect-[9/16] object-cover block"
+        />
       </div>
       <figcaption className="mt-3 text-xs sm:text-sm font-medium text-[#52635B] text-center">
         Demonstração real do Chef NUTRIX

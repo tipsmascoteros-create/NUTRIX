@@ -1,18 +1,35 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { LandingPage } from './components/LandingPage.tsx';
 import type { LegalTab } from './components/LegalModal.tsx';
+import { ObrigadoPage } from './components/ObrigadoPage.tsx';
 
 const AuthenticatedApp = lazy(() => import('./AuthenticatedApp.tsx'));
 const LegalModal = lazy(() =>
   import('./components/LegalModal.tsx').then((m) => ({ default: m.LegalModal })),
 );
 
+function isObrigadoPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return window.location.pathname.replace(/\/+$/, '') === '/obrigado';
+}
+
+function hasCompraOkParam(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URLSearchParams(window.location.search).get('compra') === 'ok';
+  } catch {
+    return false;
+  }
+}
+
 function shouldBootAuthImmediately(): boolean {
   if (typeof window === 'undefined') return false;
+  if (isObrigadoPath()) return false;
   try {
     const params = new URLSearchParams(window.location.search);
     if (
+      params.get('compra') === 'ok' ||
       params.get('acesso') === 'hotmart' ||
       params.get('hotmart') === '1' ||
       params.get('checkout') === 'sucesso'
@@ -26,12 +43,55 @@ function shouldBootAuthImmediately(): boolean {
 }
 
 export default function App() {
+  const [showObrigado, setShowObrigado] = useState<boolean>(() => isObrigadoPath());
   const [authActivated, setAuthActivated] = useState<boolean>(() => shouldBootAuthImmediately());
   const [initialAuthIntent, setInitialAuthIntent] = useState<{
     openModal: boolean;
     mode: 'login' | 'register';
-  }>({ openModal: false, mode: 'login' });
+    fromCompraOk: boolean;
+  }>(() => {
+    const compraOk = hasCompraOkParam();
+    return {
+      openModal: compraOk,
+      mode: compraOk ? 'register' : 'login',
+      fromCompraOk: compraOk,
+    };
+  });
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const onObrigado = isObrigadoPath();
+      setShowObrigado(onObrigado);
+      if (!onObrigado && shouldBootAuthImmediately()) {
+        const compraOk = hasCompraOkParam();
+        if (compraOk) {
+          setInitialAuthIntent({ openModal: true, mode: 'register', fromCompraOk: true });
+        }
+        setAuthActivated(true);
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  if (showObrigado) {
+    return (
+      <ErrorBoundary>
+        <ObrigadoPage
+          onAccessNutrix={() => {
+            if (typeof window !== 'undefined') {
+              window.history.pushState({}, '', '/?compra=ok');
+            }
+            setShowObrigado(false);
+            setInitialAuthIntent({ openModal: true, mode: 'register', fromCompraOk: true });
+            setAuthActivated(true);
+          }}
+        />
+      </ErrorBoundary>
+    );
+  }
 
   if (authActivated) {
     return (
@@ -49,6 +109,7 @@ export default function App() {
           <AuthenticatedApp
             initialOpenAuthModal={initialAuthIntent.openModal}
             initialAuthMode={initialAuthIntent.mode}
+            initialFromCompraOk={initialAuthIntent.fromCompraOk}
           />
         </Suspense>
       </ErrorBoundary>
@@ -59,15 +120,15 @@ export default function App() {
     <ErrorBoundary>
       <LandingPage
         onStartBasic={() => {
-          setInitialAuthIntent({ openModal: true, mode: 'register' });
+          setInitialAuthIntent({ openModal: true, mode: 'register', fromCompraOk: false });
           setAuthActivated(true);
         }}
         onStartPremium={() => {
-          setInitialAuthIntent({ openModal: true, mode: 'register' });
+          setInitialAuthIntent({ openModal: true, mode: 'register', fromCompraOk: false });
           setAuthActivated(true);
         }}
         onOpenLogin={() => {
-          setInitialAuthIntent({ openModal: true, mode: 'login' });
+          setInitialAuthIntent({ openModal: true, mode: 'login', fromCompraOk: false });
           setAuthActivated(true);
         }}
         onOpenLegal={(tab) => setLegalTab(tab)}

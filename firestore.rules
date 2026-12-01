@@ -65,7 +65,7 @@ service cloud.firestore {
         'weeklyBudgetBrl', 'monthlyBudgetBrl',
         'restrictions', 'allergies', 'dislikes', 'favoriteIngredients',
         'onboardingCompleted', 'lgpdConsentAt', 'analyticsConsent',
-        'weeklyRecipesCount', 'weeklyRecipesResetAt', 'freeRecipesUsed', 'createdAt', 'updatedAt'
+        'weeklyRecipesCount', 'weeklyRecipesResetAt', 'freeRecipesUsed', 'paidWelcomeShown', 'createdAt', 'updatedAt'
       ]) &&
       data.uid is string && data.uid == userId && isValidId(data.uid) &&
       data.email is string && data.email.size() <= 254 &&
@@ -94,6 +94,7 @@ service cloud.firestore {
       data.weeklyRecipesCount is number && data.weeklyRecipesCount >= 0 && data.weeklyRecipesCount <= 1000 &&
       data.weeklyRecipesResetAt is string && data.weeklyRecipesResetAt.size() <= 40 &&
       (!('freeRecipesUsed' in data) || (data.freeRecipesUsed is number && data.freeRecipesUsed >= 0 && data.freeRecipesUsed <= 1000)) &&
+      (!('paidWelcomeShown' in data) || data.paidWelcomeShown is bool) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -333,7 +334,7 @@ service cloud.firestore {
                 'displayName', 'age', 'sex', 'heightCm', 'weightKg', 'goal', 'activityLevel',
                 'mealsPerDay', 'weeklyBudgetBrl', 'monthlyBudgetBrl', 'restrictions',
                 'allergies', 'dislikes', 'favoriteIngredients', 'onboardingCompleted',
-                'lgpdConsentAt', 'analyticsConsent', 'updatedAt'
+                'lgpdConsentAt', 'analyticsConsent', 'paidWelcomeShown', 'updatedAt'
               ]) ||
               // Action: Track Weekly Recipe Usage Counter (cannot decrement within same week)
               (incoming().diff(existing()).affectedKeys().hasOnly([

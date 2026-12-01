@@ -154,14 +154,18 @@ export function AuthModal({
             {mode === 'login'
               ? 'Entrar na sua cozinha inteligente'
               : mode === 'register'
-                ? 'Crie sua conta grátis no NUTRIX'
+                ? fromHotmartPurchase
+                  ? 'Crie sua conta no NUTRIX'
+                  : 'Crie sua conta grátis no NUTRIX'
                 : 'Recuperar acesso'}
           </h2>
           <p className="text-sm text-[#52635B] mt-1">
             {mode === 'reset'
               ? 'Informe seu e-mail cadastrado para receber o link de redefinição.'
               : mode === 'register'
-                ? 'Teste 3 receitas grátis com os ingredientes da sua casa · Sem cartão de crédito · Leva 30 segundos.'
+                ? fromHotmartPurchase
+                  ? 'Leva menos de 30 segundos para liberar seu acesso.'
+                  : 'Teste 3 receitas grátis com os ingredientes da sua casa · Sem cartão de crédito · Leva 30 segundos.'
                 : 'Entre para acessar suas receitas, despensa ou assinatura ativa.'}
           </p>
         </div>
@@ -170,15 +174,24 @@ export function AuthModal({
           <div
             className={`mb-5 p-3.5 rounded-xl border text-xs leading-relaxed ${
               fromHotmartPurchase
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                ? 'bg-[#E7EFEA] border-[#173D32]/30 text-[#111B17]'
                 : 'bg-[#F5F7F5] border-[#DCE4DF] text-[#32433C]'
             }`}
           >
-            <strong className="font-semibold text-[#173D32]">
-              {fromHotmartPurchase ? 'Compra confirmada na Hotmart? ' : 'Já assinou na Hotmart? '}
-            </strong>
-            Entre ou crie sua conta usando o <strong>mesmo e-mail da compra</strong> para liberar
-            seu plano automaticamente.
+            {fromHotmartPurchase ? (
+              <>
+                <strong className="font-semibold text-[#173D32]">
+                  Use o mesmo e-mail da sua compra na Hotmart
+                </strong>{' '}
+                para liberar seu plano automaticamente.
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold text-[#173D32]">Já assinou na Hotmart? </strong>
+                Entre ou crie sua conta usando o <strong>mesmo e-mail da compra</strong> para
+                liberar seu plano automaticamente.
+              </>
+            )}
           </div>
         )}
 

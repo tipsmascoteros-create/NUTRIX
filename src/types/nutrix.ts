@@ -99,6 +99,7 @@ export interface UserProfile {
   weeklyRecipesCount: number;
   weeklyRecipesResetAt: string;
   freeRecipesUsed?: number;
+  paidWelcomeShown?: boolean;
   createdAt?: unknown;
   updatedAt?: unknown;
 }

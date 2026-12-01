@@ -11,14 +11,18 @@ import {
   BarChart3,
   CalendarDays,
   ChefHat,
+  Clock,
   Crown,
   LayoutDashboard,
   Lock,
   LogOut,
   Mail,
   Package,
+  RefreshCw,
   Shield,
+  Sparkles,
   User as UserIcon,
+  X,
 } from 'lucide-react';
 import { AdminPanel } from './components/AdminPanel.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
@@ -53,6 +57,7 @@ import {
   fetchMyFirestoreEntitlement,
   getAppConfig,
   logAnalyticsEvent,
+  updateUserProfileFields,
 } from './lib/nutrixService.ts';
 import {
   DEFAULT_APP_CONFIG,
@@ -72,14 +77,47 @@ import {
   type WeeklyMealPlan,
 } from './types/nutrix.ts';
 
+const COMPRA_OK_SESSION_KEY = 'nutrix_compra_ok_pending';
+// Only show the one-time paid welcome modal to activations occurring on or after this rollout
+const PAID_WELCOME_ROLLOUT_MS = Date.parse('2026-12-01T13:55:00.000Z');
+
+function toEpochMs(val: unknown): number {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toMillis' in val &&
+    typeof (val as { toMillis: () => number }).toMillis === 'function'
+  ) {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isNaN(parsed) ? 0 : parsed;
+  }
+  return 0;
+}
+
+function hasPendingCompraOk(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('compra') === 'ok') return true;
+    return window.sessionStorage.getItem(COMPRA_OK_SESSION_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export interface AuthenticatedAppProps {
   initialOpenAuthModal?: boolean;
   initialAuthMode?: 'login' | 'register';
+  initialFromCompraOk?: boolean;
 }
 
 function NutrixWorkspace({
   initialOpenAuthModal = false,
   initialAuthMode = 'login',
+  initialFromCompraOk = false,
 }: AuthenticatedAppProps) {
   const [authReady, setAuthReady] = useState(false);
   const [fbUser, setFbUser] = useState<User | null>(null);
@@ -105,9 +143,19 @@ function NutrixWorkspace({
   const [prioritizeExpiringInChef, setPrioritizeExpiringInChef] = useState(false);
   const [initialChefRecipeId, setInitialChefRecipeId] = useState<string | null>(null);
 
-  const [authModalOpen, setAuthModalOpen] = useState(initialOpenAuthModal);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>(initialAuthMode);
-  const [fromHotmartPurchase, setFromHotmartPurchase] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(
+    initialOpenAuthModal || initialFromCompraOk,
+  );
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>(
+    initialFromCompraOk ? 'register' : initialAuthMode,
+  );
+  const [fromHotmartPurchase, setFromHotmartPurchase] = useState<boolean>(
+    () => initialFromCompraOk || hasPendingCompraOk(),
+  );
+  const [waitingHotmartConfirmation, setWaitingHotmartConfirmation] = useState<boolean>(
+    () => initialFromCompraOk || hasPendingCompraOk(),
+  );
+  const [paidWelcomeDismissed, setPaidWelcomeDismissed] = useState(false);
   const [upgradeRequest, setUpgradeRequest] = useState<UpgradeModalRequest | null>(null);
   const [legalTab, setLegalTab] = useState<LegalTab | null>(null);
   const [resendingVerification, setResendingVerification] = useState(false);
@@ -121,21 +169,39 @@ function NutrixWorkspace({
       (fbUser.email === BOOTSTRAPPED_ADMIN_EMAIL || profile?.role === 'admin'),
   );
 
-  // Detect Hotmart post-purchase redirect (?acesso=hotmart or ?hotmart=1)
+  // Detect Hotmart post-purchase redirect (?compra=ok, ?acesso=hotmart, ?hotmart=1, or ?checkout=sucesso)
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (
+    const isCompraOk = initialFromCompraOk || params.get('compra') === 'ok';
+    const isLegacyHotmart =
       params.get('acesso') === 'hotmart' ||
       params.get('hotmart') === '1' ||
-      params.get('checkout') === 'sucesso'
-    ) {
+      params.get('checkout') === 'sucesso';
+
+    if (isCompraOk) {
+      try {
+        window.sessionStorage.setItem(COMPRA_OK_SESSION_KEY, '1');
+      } catch {
+        // ignore storage errors
+      }
+      setFromHotmartPurchase(true);
+      setWaitingHotmartConfirmation(true);
+      setAuthModalMode('register');
+      setAuthModalOpen(true);
+      if (params.get('compra') === 'ok') {
+        window.history.replaceState({}, '', '/');
+      }
+      return;
+    }
+
+    if (isLegacyHotmart) {
       setFromHotmartPurchase(true);
       setAuthModalMode('login');
       setAuthModalOpen(true);
       window.history.replaceState({}, '', window.location.pathname);
     }
-  }, []);
+  }, [initialFromCompraOk]);
 
   const verifyEntitlements = useCallback(async (email: string, showFeedback = false) => {
     if (showFeedback) {
@@ -310,6 +376,65 @@ function NutrixWorkspace({
       subscriptionProvider: accessState.effectiveProvider,
     };
   }, [profile, accessState]);
+
+  // Clear pending ?compra=ok waiting state once the paid plan is active
+  useEffect(() => {
+    if (accessState.hasPaidSubscription) {
+      setWaitingHotmartConfirmation(false);
+      try {
+        window.sessionStorage.removeItem(COMPRA_OK_SESSION_KEY);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [accessState.hasPaidSubscription]);
+
+  // Show the one-time Paid Welcome Modal only to newly activated Basic/Premium accounts
+  const shouldShowPaidWelcome = useMemo(() => {
+    if (paidWelcomeDismissed || isAdmin || !profile || !effectiveProfile) return false;
+    if (effectiveProfile.plan !== 'basic' && effectiveProfile.plan !== 'premium') return false;
+    if (!effectiveProfile.onboardingCompleted) return false;
+    if (profile.paidWelcomeShown === true) return false;
+
+    if (
+      profile.subscriptionStatus === 'active' &&
+      toEpochMs(profile.updatedAt) > 0 &&
+      toEpochMs(profile.updatedAt) < PAID_WELCOME_ROLLOUT_MS
+    ) {
+      return false;
+    }
+
+    const activationMs = Math.max(
+      serverEntitlement?.active ? toEpochMs(serverEntitlement.updatedAt) : 0,
+      firestoreEntitlement?.status === 'active'
+        ? toEpochMs(firestoreEntitlement.updatedAt || firestoreEntitlement.createdAt)
+        : 0,
+      profile.subscriptionStatus === 'active' ? toEpochMs(profile.updatedAt) : 0,
+    );
+
+    return activationMs >= PAID_WELCOME_ROLLOUT_MS;
+  }, [
+    paidWelcomeDismissed,
+    isAdmin,
+    profile,
+    effectiveProfile,
+    serverEntitlement,
+    firestoreEntitlement,
+  ]);
+
+  const dismissPaidWelcome = useCallback(
+    (nextTab?: WorkspaceTab) => {
+      setPaidWelcomeDismissed(true);
+      if (nextTab) {
+        setActiveTab(nextTab);
+        if (nextTab !== 'chef') setPrioritizeExpiringInChef(false);
+      }
+      if (effectiveProfile && profile?.paidWelcomeShown !== true) {
+        void updateUserProfileFields(effectiveProfile.uid, { paidWelcomeShown: true });
+      }
+    },
+    [effectiveProfile, profile?.paidWelcomeShown],
+  );
 
   // 2. Real-time Firestore listeners (attached for all authenticated users, including newly registered email accounts)
   useEffect(() => {
@@ -504,6 +629,36 @@ function NutrixWorkspace({
       setResendingVerification(false);
     }
   }, [fbUser]);
+
+  const handleRefreshPaidPlan = useCallback(async () => {
+    if (!fbUser) return;
+    setEntitlementRechecking(true);
+    setEntitlementStatusMsg('');
+    try {
+      let verified = emailVerified;
+      if (!verified) {
+        await fbUser.reload();
+        if (auth.currentUser?.emailVerified) {
+          await auth.currentUser.getIdToken(true);
+          setEmailVerified(true);
+          verified = true;
+        }
+      }
+      if (!verified) {
+        setEntitlementStatusMsg(
+          'Confirme primeiro o link enviado para o seu e-mail para podermos sincronizar seu plano da Hotmart.',
+        );
+        return;
+      }
+      await verifyEntitlements(auth.currentUser?.email || fbUser.email || '', true);
+    } catch {
+      setEntitlementStatusMsg(
+        'Não foi possível consultar seu plano agora. Tente novamente em alguns segundos.',
+      );
+    } finally {
+      setEntitlementRechecking(false);
+    }
+  }, [fbUser, emailVerified, verifyEntitlements]);
 
   // Loading boot state
   if (!authReady || (fbUser && emailVerified && profile && !entitlementChecked)) {
@@ -729,6 +884,42 @@ function NutrixWorkspace({
         </header>
 
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 pb-24 lg:pb-10">
+          {waitingHotmartConfirmation && isFreePlan && (
+            <div className="mb-5 rounded-2xl bg-amber-50 border border-amber-300/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#173D32] text-[#C3F28B] flex items-center justify-center shrink-0 mt-0.5">
+                  <Clock className="w-4 h-4" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-[#111B17] leading-snug">
+                    Estamos confirmando seu pagamento com a Hotmart. Isso leva até alguns minutos.
+                    Confira se você entrou com o e-mail usado na compra:{' '}
+                    <strong className="font-semibold break-all">
+                      {fbUser.email || effectiveProfile.email}
+                    </strong>
+                    .
+                  </p>
+                  {entitlementStatusMsg && (
+                    <p className="text-xs font-medium text-[#173D32] leading-snug">
+                      {entitlementStatusMsg}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={entitlementRechecking}
+                onClick={() => void handleRefreshPaidPlan()}
+                className="px-4 py-2 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] disabled:opacity-60 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-center"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 text-[#C3F28B] ${entitlementRechecking ? 'animate-spin' : ''}`}
+                />
+                <span>{entitlementRechecking ? 'Atualizando...' : 'Atualizar'}</span>
+              </button>
+            </div>
+          )}
+
           {!emailVerified && safeActiveTab !== 'chef' && (
             <div className="mb-5 rounded-2xl bg-[#E7EFEA] border border-[#173D32]/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -910,6 +1101,74 @@ function NutrixWorkspace({
             }
           }}
         />
+      )}
+
+      {/* One-time Paid Plan Welcome Modal */}
+      {shouldShowPaidWelcome && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="paid-welcome-modal-title"
+          onClick={() => dismissPaidWelcome()}
+          className="fixed inset-0 z-50 bg-[#0D1E18]/65 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md rounded-2xl bg-white border border-[#DCE4DF] shadow-2xl p-6 sm:p-7 text-center"
+          >
+            <button
+              type="button"
+              onClick={() => dismissPaidWelcome()}
+              aria-label="Fechar"
+              className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-[#52635B] hover:text-[#111B17] hover:bg-[#F5F7F5] transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-[#173D32] text-[#C3F28B] flex items-center justify-center">
+              <Sparkles className="w-6 h-6" />
+            </div>
+
+            <h2
+              id="paid-welcome-modal-title"
+              className="mt-4 font-display text-2xl font-bold text-[#111B17] leading-tight"
+            >
+              Seu plano {effectiveProfile.plan === 'premium' ? 'Premium' : 'Básico'} está ativo! 🎉
+            </h2>
+
+            <p className="mt-3 text-sm sm:text-[15px] text-[#455750] leading-relaxed">
+              Obrigado por assinar o NUTRIX. Comece assim: cadastre alguns ingredientes e peça sua
+              primeira receita ao Chef.
+            </p>
+
+            {effectiveProfile.plan === 'premium' && (
+              <p className="mt-3 rounded-xl bg-[#E7EFEA] border border-[#C5D5CC] px-3.5 py-2.5 text-xs sm:text-sm font-medium text-[#173D32] leading-snug">
+                Você também pode tirar uma foto da geladeira e montar sua semana inteira no
+                Planejador.
+              </p>
+            )}
+
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => dismissPaidWelcome('pantry')}
+                className="w-full py-3.5 px-5 rounded-xl bg-[#173D32] text-white font-bold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2 shadow-sm"
+              >
+                <Package className="w-4 h-4 text-[#C3F28B] shrink-0" />
+                <span>Adicionar ingredientes</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => dismissPaidWelcome('chef')}
+                className="w-full py-3 px-5 rounded-xl border border-[#173D32] bg-white text-[#173D32] font-semibold text-sm hover:bg-[#F5F7F5] transition-colors inline-flex items-center justify-center gap-2"
+              >
+                <ChefHat className="w-4 h-4 shrink-0" />
+                <span>Abrir o Chef</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <UpgradeModal

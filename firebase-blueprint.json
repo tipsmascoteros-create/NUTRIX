@@ -32,6 +32,7 @@
         "weeklyRecipesCount": { "type": "number" },
         "weeklyRecipesResetAt": { "type": "string", "maxLength": 40 },
         "freeRecipesUsed": { "type": "number", "description": "Lifetime count of free recipes generated on the free tier, enforced server-side." },
+        "paidWelcomeShown": { "type": "boolean", "description": "Whether the one-time paid plan welcome modal has already been displayed." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

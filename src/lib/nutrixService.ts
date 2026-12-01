@@ -184,6 +184,7 @@ export async function updateUserProfileFields(
       | 'onboardingCompleted'
       | 'lgpdConsentAt'
       | 'analyticsConsent'
+      | 'paidWelcomeShown'
     >
   >,
 ) {
@@ -211,6 +212,7 @@ export async function updateUserProfileFields(
   if (updates.onboardingCompleted !== undefined) clean.onboardingCompleted = Boolean(updates.onboardingCompleted);
   if (updates.lgpdConsentAt !== undefined) clean.lgpdConsentAt = String(updates.lgpdConsentAt).slice(0, 40);
   if (updates.analyticsConsent !== undefined) clean.analyticsConsent = Boolean(updates.analyticsConsent);
+  if (updates.paidWelcomeShown !== undefined) clean.paidWelcomeShown = Boolean(updates.paidWelcomeShown);
 
   try {
     await updateDoc(doc(db, 'users', uid), clean);

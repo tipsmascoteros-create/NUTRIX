@@ -11,8 +11,12 @@ import type {
 
 const BASIC_PRICE_BRL = 19;
 const PREMIUM_PRICE_BRL = 37;
-const HOTMART_OFFER_BASIC = '726sm43a';
-const HOTMART_OFFER_PREMIUM = 'cq053m7c';
+const HOTMART_OFFER_BASIC_MONTHLY = '726sm43a';
+const HOTMART_OFFER_PREMIUM_MONTHLY = 'cq053m7c';
+const HOTMART_OFFER_BASIC_ANNUAL = 'nbed4pv0';
+const HOTMART_OFFER_PREMIUM_ANNUAL = 'm1cm6jxg';
+
+export type HotmartBillingCycle = 'monthly' | 'annual';
 
 const processedWebhookEvents = new Set<string>();
 
@@ -20,6 +24,7 @@ export interface HotmartEntitlementRecord {
   email: string;
   buyerName: string;
   plan: PlanType;
+  billingCycle: HotmartBillingCycle;
   status: EntitlementStatus;
   offerCode: string;
   transaction: string;
@@ -280,13 +285,71 @@ export function markHotmartEventProcessed(eventId: string): boolean {
   return true;
 }
 
-function resolvePlanFromHotmartOffer(offerCode: string, planName: string, priceValue: number): PlanType {
+function normalizeHotmartText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function resolvePlanFromHotmartOffer(
+  offerCode: string,
+  planName: string,
+  priceValue: number,
+): PlanType {
   const cleanOffer = offerCode.trim().toLowerCase();
-  if (cleanOffer === HOTMART_OFFER_PREMIUM) return 'premium';
-  if (cleanOffer === HOTMART_OFFER_BASIC) return 'basic';
-  if (planName.toLowerCase().includes('premium')) return 'premium';
-  if (planName.toLowerCase().includes('básico') || planName.toLowerCase().includes('basico')) return 'basic';
+  if (
+    cleanOffer === HOTMART_OFFER_PREMIUM_MONTHLY ||
+    cleanOffer === HOTMART_OFFER_PREMIUM_ANNUAL
+  ) {
+    return 'premium';
+  }
+  if (
+    cleanOffer === HOTMART_OFFER_BASIC_MONTHLY ||
+    cleanOffer === HOTMART_OFFER_BASIC_ANNUAL
+  ) {
+    return 'basic';
+  }
+
+  const normalizedName = normalizeHotmartText(planName);
+  if (normalizedName.includes('premium')) return 'premium';
+  if (normalizedName.includes('basico')) return 'basic';
+
+  // Distinguish annual (R$ 190 Básico vs R$ 370 Premium) and monthly (R$ 19 vs R$ 37) bands
+  if (priceValue >= 280) return 'premium';
+  if (priceValue >= 100) return 'basic';
   return priceValue >= 30 ? 'premium' : 'basic';
+}
+
+function resolveBillingCycleFromHotmartOffer(
+  offerCode: string,
+  planName: string,
+  priceValue: number,
+): HotmartBillingCycle {
+  const cleanOffer = offerCode.trim().toLowerCase();
+  if (
+    cleanOffer === HOTMART_OFFER_BASIC_ANNUAL ||
+    cleanOffer === HOTMART_OFFER_PREMIUM_ANNUAL
+  ) {
+    return 'annual';
+  }
+  if (
+    cleanOffer === HOTMART_OFFER_BASIC_MONTHLY ||
+    cleanOffer === HOTMART_OFFER_PREMIUM_MONTHLY
+  ) {
+    return 'monthly';
+  }
+
+  const normalizedName = normalizeHotmartText(planName);
+  if (normalizedName.includes('anual') || normalizedName.includes('annual')) {
+    return 'annual';
+  }
+  if (normalizedName.includes('mensal') || normalizedName.includes('monthly')) {
+    return 'monthly';
+  }
+
+  return priceValue >= 100 ? 'annual' : 'monthly';
 }
 
 export function processHotmartWebhookEvent(body: unknown): {
@@ -311,8 +374,8 @@ export function processHotmartWebhookEvent(body: unknown): {
   }
 
   const buyerName = String(buyer.name || subscriber.name || payload.name || '').trim().slice(0, 120);
-  const offerCode = String(offer.code || payload.off || '').trim().slice(0, 40);
-  const planName = String(subPlan.name || '').trim().slice(0, 80);
+  const offerCode = String(offer.code || subPlan.offer_code || payload.off || '').trim().slice(0, 40);
+  const planName = String(subPlan.name || offer.name || '').trim().slice(0, 80);
   const priceValue = Number(price.value || 0);
   const transaction = String(purchase.transaction || subscription.subscriber_code || payload.transaction || '').trim().slice(0, 80);
 
@@ -327,12 +390,17 @@ export function processHotmartWebhookEvent(body: unknown): {
   ]);
 
   const existing = hotmartEntitlements.get(rawEmail);
-  const resolvedPlan =
-    offerCode || planName || priceValue > 0
-      ? resolvePlanFromHotmartOffer(offerCode, planName, priceValue)
-      : existing?.plan === 'premium'
-        ? 'premium'
-        : 'basic';
+  const hasOfferSignal = Boolean(offerCode || planName || priceValue > 0);
+  const resolvedPlan = hasOfferSignal
+    ? resolvePlanFromHotmartOffer(offerCode, planName, priceValue)
+    : existing?.plan === 'premium'
+      ? 'premium'
+      : 'basic';
+  const resolvedBillingCycle: HotmartBillingCycle = hasOfferSignal
+    ? resolveBillingCycleFromHotmartOffer(offerCode, planName, priceValue)
+    : existing?.billingCycle === 'annual'
+      ? 'annual'
+      : 'monthly';
 
   let nextStatus: EntitlementStatus | null = null;
   let action: 'activated' | 'revoked' | 'ignored' = 'ignored';
@@ -352,10 +420,13 @@ export function processHotmartWebhookEvent(body: unknown): {
     return { processed: true, action: 'ignored' };
   }
 
+  // Subscriptions (monthly or annual) stay active without any artificial 30-day expiration
+  // until Hotmart explicitly sends a cancellation, refund, or chargeback webhook event.
   const record: HotmartEntitlementRecord = {
     email: rawEmail,
     buyerName: buyerName || existing?.buyerName || '',
     plan: resolvedPlan,
+    billingCycle: resolvedBillingCycle,
     status: nextStatus,
     offerCode: offerCode || existing?.offerCode || '',
     transaction: transaction || existing?.transaction || '',
@@ -463,10 +534,16 @@ export async function lookupHotmartEntitlementForEmail(
           const planName = String(activeSub.plan?.name || '');
           const priceValue = Number(activeSub.price?.value || 0);
           const resolvedPlan = resolvePlanFromHotmartOffer(offerCode, planName, priceValue);
+          const resolvedBillingCycle = resolveBillingCycleFromHotmartOffer(
+            offerCode,
+            planName,
+            priceValue,
+          );
           const record: HotmartEntitlementRecord = {
             email: normalized,
             buyerName: String(activeSub.subscriber?.name || '').slice(0, 120),
             plan: resolvedPlan,
+            billingCycle: resolvedBillingCycle,
             status: 'active',
             offerCode: offerCode.slice(0, 40),
             transaction: String(activeSub.subscriber?.code || '').slice(0, 80),

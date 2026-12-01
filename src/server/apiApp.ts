@@ -297,6 +297,7 @@ export function createApiApp(): Express {
       event: eventType,
       action: outcome.action,
       plan: outcome.record?.plan || null,
+      billingCycle: outcome.record?.billingCycle || null,
       status: outcome.record?.status || null,
     });
   });

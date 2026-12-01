@@ -1,8 +1,14 @@
 export type CheckoutPlan = 'basic' | 'premium';
+export type BillingCycle = 'monthly' | 'annual';
 
 export const HOTMART_CHECKOUT_URLS: Record<CheckoutPlan, string> = {
   basic: 'https://pay.hotmart.com/H108637126O?off=726sm43a&checkoutMode=10',
   premium: 'https://pay.hotmart.com/H108637126O?off=cq053m7c&checkoutMode=10',
+};
+
+export const HOTMART_ANNUAL_CHECKOUT_URLS: Record<CheckoutPlan, string> = {
+  basic: 'https://pay.hotmart.com/H108637126O?off=nbed4pv0&checkoutMode=10',
+  premium: 'https://pay.hotmart.com/H108637126O?off=m1cm6jxg&checkoutMode=10',
 };
 
 export const PLAN_PRICES_BRL: Record<CheckoutPlan, number> = {
@@ -10,14 +16,29 @@ export const PLAN_PRICES_BRL: Record<CheckoutPlan, number> = {
   premium: 37,
 };
 
+export const PLAN_ANNUAL_PRICES_BRL: Record<CheckoutPlan, number> = {
+  basic: 190,
+  premium: 370,
+};
+
+export function getHotmartCheckoutUrl(
+  plan: CheckoutPlan,
+  billingCycle: BillingCycle = 'monthly',
+): string {
+  return billingCycle === 'annual'
+    ? HOTMART_ANNUAL_CHECKOUT_URLS[plan]
+    : HOTMART_CHECKOUT_URLS[plan];
+}
+
 /**
  * Builds the Hotmart checkout URL and safely pre-fills buyer email/name when signed in.
  */
 export function buildHotmartCheckoutUrl(
   plan: CheckoutPlan,
   buyer?: { email?: string; name?: string },
+  billingCycle: BillingCycle = 'monthly',
 ): string {
-  const url = new URL(HOTMART_CHECKOUT_URLS[plan]);
+  const url = new URL(getHotmartCheckoutUrl(plan, billingCycle));
   if (buyer?.email) {
     url.searchParams.set('email', buyer.email.trim());
   }
@@ -28,14 +49,27 @@ export function buildHotmartCheckoutUrl(
 }
 
 /**
- * Fires standard Meta Pixel InitiateCheckout event for the chosen plan.
+ * Fires standard Meta Pixel InitiateCheckout event for the chosen plan and billing cycle.
  */
-export function trackPlanCheckoutClick(plan: CheckoutPlan): void {
+export function trackPlanCheckoutClick(
+  plan: CheckoutPlan,
+  billingCycle: BillingCycle = 'monthly',
+): void {
   if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+    const isAnnual = billingCycle === 'annual';
+    const value = isAnnual ? PLAN_ANNUAL_PRICES_BRL[plan] : PLAN_PRICES_BRL[plan];
+    const contentName = isAnnual
+      ? plan === 'basic'
+        ? 'NUTRIX Básico Anual'
+        : 'NUTRIX Premium Anual'
+      : plan === 'basic'
+        ? 'NUTRIX Básico'
+        : 'NUTRIX Premium';
+
     window.fbq('track', 'InitiateCheckout', {
       currency: 'BRL',
-      value: PLAN_PRICES_BRL[plan],
-      content_name: plan === 'basic' ? 'NUTRIX Básico' : 'NUTRIX Premium',
+      value,
+      content_name: contentName,
     });
   }
 }

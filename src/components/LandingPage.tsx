@@ -2,9 +2,11 @@ import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from 're
 import heroImg800 from '../assets/images/nutrix-hero-800.webp';
 import heroImg1600 from '../assets/images/nutrix-hero-1600.webp';
 import {
+  getHotmartCheckoutUrl,
   HOTMART_CHECKOUT_URLS,
   trackFreeTrialLead,
   trackPlanCheckoutClick,
+  type BillingCycle,
   type CheckoutPlan,
 } from '../lib/checkoutLinks.ts';
 import type { LegalTab } from './LegalModal.tsx';
@@ -384,21 +386,27 @@ export function LandingPage({
   onOpenLegal,
 }: LandingPageProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
-  const [pendingCheckoutPlan, setPendingCheckoutPlan] = useState<CheckoutPlan | null>(null);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const [pendingCheckout, setPendingCheckout] = useState<{
+    plan: CheckoutPlan;
+    billingCycle: BillingCycle;
+  } | null>(null);
   const [preCheckoutSkipped, setPreCheckoutSkipped] = useState<boolean>(() =>
     hasSkippedPreCheckoutModal(),
   );
 
+  const isAnnual = billingCycle === 'annual';
+
   useEffect(() => {
-    if (!pendingCheckoutPlan) return;
+    if (!pendingCheckout) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setPendingCheckoutPlan(null);
+        setPendingCheckout(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pendingCheckoutPlan]);
+  }, [pendingCheckout]);
 
   const handleStartFreeTrial = () => {
     trackFreeTrialLead();
@@ -407,26 +415,27 @@ export function LandingPage({
 
   const handlePlanCheckoutLinkClick = (
     plan: CheckoutPlan,
+    cycle: BillingCycle,
     event: MouseEvent<HTMLAnchorElement>,
   ) => {
     if (!preCheckoutSkipped && !hasSkippedPreCheckoutModal()) {
       event.preventDefault();
-      setPendingCheckoutPlan(plan);
+      setPendingCheckout({ plan, billingCycle: cycle });
       return;
     }
-    trackPlanCheckoutClick(plan);
+    trackPlanCheckoutClick(plan, cycle);
   };
 
   const handleTryFreeFromModal = () => {
-    setPendingCheckoutPlan(null);
+    setPendingCheckout(null);
     handleStartFreeTrial();
   };
 
-  const handleContinueToHotmart = (plan: CheckoutPlan) => {
+  const handleContinueToHotmart = (plan: CheckoutPlan, cycle: BillingCycle) => {
     markPreCheckoutModalSkipped();
     setPreCheckoutSkipped(true);
-    trackPlanCheckoutClick(plan);
-    setPendingCheckoutPlan(null);
+    trackPlanCheckoutClick(plan, cycle);
+    setPendingCheckout(null);
   };
 
   return (
@@ -669,21 +678,30 @@ export function LandingPage({
       {/* SEÇÃO 7 — PLANOS */}
       <section id="planos" className="bg-white border-y border-[#E1E8E4] py-16 lg:py-24">
         <div className="max-w-7xl mx-auto px-5 sm:px-8">
-          <div className="max-w-2xl mb-12">
+          <div className="max-w-2xl mb-10">
             <p className="text-xs font-medium text-[#173D32] mb-2">Transparência total</p>
             <h2 className="font-display text-3xl sm:text-4xl font-bold text-[#111B17] text-balance">
               Escolha o plano ideal para a sua cozinha
             </h2>
-            <p className="mt-3 text-base text-[#455750] leading-snug">
-              Organize sua rotina a partir de{' '}
-              <strong className="font-bold text-[#111B17]">
-                menos de R$&nbsp;0,65 por dia no plano Básico
-              </strong>{' '}
-              ou libere toda a automação do{' '}
-              <strong className="font-bold text-[#111B17]">
-                NUTRIX Premium por menos de R$&nbsp;1,25 por dia.
-              </strong>
-            </p>
+            {isAnnual ? (
+              <p className="mt-3 text-base text-[#455750] leading-snug">
+                No plano anual o Básico sai por{' '}
+                <strong className="font-bold text-[#111B17]">menos de R$&nbsp;0,53 por dia</strong>{' '}
+                e o Premium por{' '}
+                <strong className="font-bold text-[#111B17]">pouco mais de R$&nbsp;1 por dia.</strong>
+              </p>
+            ) : (
+              <p className="mt-3 text-base text-[#455750] leading-snug">
+                Organize sua rotina a partir de{' '}
+                <strong className="font-bold text-[#111B17]">
+                  menos de R$&nbsp;0,65 por dia no plano Básico
+                </strong>{' '}
+                ou libere toda a automação do{' '}
+                <strong className="font-bold text-[#111B17]">
+                  NUTRIX Premium por menos de R$&nbsp;1,25 por dia.
+                </strong>
+              </p>
+            )}
           </div>
 
           <div className="mb-8 rounded-2xl bg-[#F5F7F5] border border-[#DCE4DF] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -704,22 +722,82 @@ export function LandingPage({
             </button>
           </div>
 
+          {/* Seletor Mensal / Anual */}
+          <div className="mb-8 flex justify-center">
+            <div
+              role="group"
+              aria-label="Periodicidade da assinatura"
+              className="inline-flex items-center p-1.5 rounded-full bg-[#E7EFEA] border border-[#C5D5CC] max-w-full"
+            >
+              <button
+                type="button"
+                aria-pressed={!isAnnual}
+                onClick={() => setBillingCycle('monthly')}
+                className={`px-5 sm:px-6 py-2 rounded-full text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+                  !isAnnual
+                    ? 'bg-[#173D32] text-white shadow-xs'
+                    : 'text-[#3D5248] hover:text-[#111B17]'
+                }`}
+              >
+                Mensal
+              </button>
+              <button
+                type="button"
+                aria-pressed={isAnnual}
+                onClick={() => setBillingCycle('annual')}
+                className={`px-4 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap ${
+                  isAnnual
+                    ? 'bg-[#173D32] text-white shadow-xs'
+                    : 'text-[#3D5248] hover:text-[#111B17]'
+                }`}
+              >
+                <span>Anual</span>
+                <span className="px-2 py-0.5 rounded-full bg-[#C3F28B] text-[#173D32] text-[10px] sm:text-[11px] font-bold leading-none">
+                  2 meses grátis
+                </span>
+              </button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
             {/* BÁSICO */}
             <div className="border border-[#C5D5CC] rounded-2xl p-7 sm:p-9 bg-[#E7EFEA] shadow-xs flex flex-col justify-between">
               <div>
                 <p className="text-xs font-medium text-[#3D5248]">
-                  Essencial para o dia a dia · Menos de R$ 0,65 por dia
+                  {isAnnual
+                    ? 'Essencial para o dia a dia · Menos de R$ 0,53 por dia'
+                    : 'Essencial para o dia a dia · Menos de R$ 0,65 por dia'}
                 </p>
                 <h3 className="font-display text-2xl font-bold text-[#111B17] mt-1">
                   NUTRIX BÁSICO
                 </h3>
-                <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="font-display text-4xl font-bold tabular-nums text-[#111B17] whitespace-nowrap shrink-0">
-                    R$&nbsp;19,00
-                  </span>
-                  <span className="text-sm text-[#3D5248]">/ mês · cancele quando quiser</span>
-                </div>
+                {isAnnual ? (
+                  <div className="mt-4 space-y-1">
+                    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                      <span className="font-display text-4xl font-bold tabular-nums text-[#111B17] whitespace-nowrap shrink-0">
+                        R$&nbsp;190
+                      </span>
+                      <span className="text-sm font-medium text-[#3D5248]">/ano</span>
+                    </div>
+                    <p className="text-sm font-semibold text-[#173D32]">
+                      equivale a R$&nbsp;15,83/mês
+                    </p>
+                    <p className="text-xs text-[#3D5248]">
+                      ou 6x de R$&nbsp;35,65 no cartão
+                    </p>
+                    <p className="pt-0.5 text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="line-through text-[#52635B] tabular-nums">R$&nbsp;228</span>
+                      <span className="font-semibold text-[#173D32]">economize R$&nbsp;38</span>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="font-display text-4xl font-bold tabular-nums text-[#111B17] whitespace-nowrap shrink-0">
+                      R$&nbsp;19,00
+                    </span>
+                    <span className="text-sm text-[#3D5248]">/ mês · cancele quando quiser</span>
+                  </div>
+                )}
 
                 <ul className="mt-7 space-y-3 text-sm text-[#1D2E27]">
                   {[
@@ -741,13 +819,13 @@ export function LandingPage({
 
               <div className="mt-8 space-y-3">
                 <a
-                  href={HOTMART_CHECKOUT_URLS.basic}
+                  href={getHotmartCheckoutUrl('basic', billingCycle)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={(e) => handlePlanCheckoutLinkClick('basic', e)}
+                  onClick={(e) => handlePlanCheckoutLinkClick('basic', billingCycle, e)}
                   className="w-full py-3.5 px-5 rounded-xl bg-white border border-[#173D32] text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors block text-center"
                 >
-                  ASSINAR NUTRIX BÁSICO
+                  {isAnnual ? 'ASSINAR BÁSICO ANUAL' : 'ASSINAR NUTRIX BÁSICO'}
                 </a>
                 <div className="rounded-xl bg-white/80 border border-[#C5D5CC] px-3.5 py-2.5 text-xs text-[#1D2E27] leading-snug text-center sm:text-left">
                   🛡️ <strong className="font-semibold">Garantia Geladeira Inteligente de 7 dias</strong> · 100% do seu dinheiro de volta
@@ -762,12 +840,33 @@ export function LandingPage({
                   Recomendado · Experiência completa
                 </p>
                 <h3 className="font-display text-2xl font-bold mt-1">NUTRIX PREMIUM</h3>
-                <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <span className="font-display text-4xl font-bold tabular-nums text-[#C3F28B] whitespace-nowrap shrink-0">
-                    R$&nbsp;37,00
-                  </span>
-                  <span className="text-sm text-white/80">/ mês · cancele quando quiser</span>
-                </div>
+                {isAnnual ? (
+                  <div className="mt-4 space-y-1">
+                    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+                      <span className="font-display text-4xl font-bold tabular-nums text-[#C3F28B] whitespace-nowrap shrink-0">
+                        R$&nbsp;370
+                      </span>
+                      <span className="text-sm font-medium text-white/80">/ano</span>
+                    </div>
+                    <p className="text-sm font-semibold text-white">
+                      equivale a R$&nbsp;30,83/mês
+                    </p>
+                    <p className="text-xs text-white/80">
+                      ou 6x de R$&nbsp;69,41 no cartão
+                    </p>
+                    <p className="pt-0.5 text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="line-through text-white/60 tabular-nums">R$&nbsp;444</span>
+                      <span className="font-semibold text-[#C3F28B]">economize R$&nbsp;74</span>
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="font-display text-4xl font-bold tabular-nums text-[#C3F28B] whitespace-nowrap shrink-0">
+                      R$&nbsp;37,00
+                    </span>
+                    <span className="text-sm text-white/80">/ mês · cancele quando quiser</span>
+                  </div>
+                )}
 
                 <ul className="mt-7 space-y-3 text-sm text-white/95">
                   {[
@@ -790,13 +889,13 @@ export function LandingPage({
 
               <div className="mt-8 space-y-3">
                 <a
-                  href={HOTMART_CHECKOUT_URLS.premium}
+                  href={getHotmartCheckoutUrl('premium', billingCycle)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={(e) => handlePlanCheckoutLinkClick('premium', e)}
+                  onClick={(e) => handlePlanCheckoutLinkClick('premium', billingCycle, e)}
                   className="w-full py-3.5 px-5 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors block text-center"
                 >
-                  QUERO MEU NUTRIX PREMIUM
+                  {isAnnual ? 'QUERO O PREMIUM ANUAL' : 'QUERO MEU NUTRIX PREMIUM'}
                 </a>
                 <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 text-xs text-white/90 leading-snug text-center sm:text-left">
                   🛡️{' '}
@@ -941,7 +1040,7 @@ export function LandingPage({
                 href={HOTMART_CHECKOUT_URLS.basic}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => handlePlanCheckoutLinkClick('basic', e)}
+                onClick={(e) => handlePlanCheckoutLinkClick('basic', 'monthly', e)}
                 className="w-full sm:w-auto px-6 py-3 rounded-xl border border-white/30 text-white font-semibold text-sm hover:bg-white/10 transition-colors text-center whitespace-nowrap"
               >
                 Assinar Básico · R$&nbsp;19,00/mês
@@ -950,7 +1049,7 @@ export function LandingPage({
                 href={HOTMART_CHECKOUT_URLS.premium}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => handlePlanCheckoutLinkClick('premium', e)}
+                onClick={(e) => handlePlanCheckoutLinkClick('premium', 'monthly', e)}
                 className="w-full sm:w-auto px-6 py-3 rounded-xl border border-[#C3F28B]/75 text-[#C3F28B] font-bold text-sm hover:bg-[#C3F28B]/15 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <span>QUERO MEU NUTRIX PREMIUM</span>
@@ -996,12 +1095,12 @@ export function LandingPage({
         </div>
       </footer>
       {/* Modal pré-checkout: convite para testar grátis antes de assinar */}
-      {pendingCheckoutPlan && (
+      {pendingCheckout && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="pre-checkout-modal-title"
-          onClick={() => setPendingCheckoutPlan(null)}
+          onClick={() => setPendingCheckout(null)}
           className="fixed inset-0 z-50 bg-[#0D1E18]/65 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
           <div
@@ -1010,7 +1109,7 @@ export function LandingPage({
           >
             <button
               type="button"
-              onClick={() => setPendingCheckoutPlan(null)}
+              onClick={() => setPendingCheckout(null)}
               aria-label="Fechar"
               className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-[#52635B] hover:text-[#111B17] hover:bg-[#F5F7F5] transition-colors"
             >
@@ -1040,10 +1139,12 @@ export function LandingPage({
               </button>
 
               <a
-                href={HOTMART_CHECKOUT_URLS[pendingCheckoutPlan]}
+                href={getHotmartCheckoutUrl(pendingCheckout.plan, pendingCheckout.billingCycle)}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={() => handleContinueToHotmart(pendingCheckoutPlan)}
+                onClick={() =>
+                  handleContinueToHotmart(pendingCheckout.plan, pendingCheckout.billingCycle)
+                }
                 className="text-xs sm:text-sm font-medium text-[#52635B] hover:text-[#111B17] underline underline-offset-4 transition-colors py-1"
               >
                 Não, quero assinar agora

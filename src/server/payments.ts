@@ -8,6 +8,7 @@ import type {
   PlanType,
   ServerEntitlementResponse,
 } from '../types/nutrix.js';
+import { sendMetaPurchase, type MetaCapiResult } from './metaCapi.js';
 
 const BASIC_PRICE_BRL = 19;
 const PREMIUM_PRICE_BRL = 37;
@@ -352,16 +353,75 @@ function resolveBillingCycleFromHotmartOffer(
   return priceValue >= 100 ? 'annual' : 'monthly';
 }
 
-export function processHotmartWebhookEvent(body: unknown): {
+function isHotmartTestOrSandboxPayload(params: {
+  payload: Record<string, unknown>;
+  data: Record<string, unknown>;
+  purchase: Record<string, unknown>;
+  transaction: string;
+  email: string;
+}): boolean {
+  const { payload, data, purchase, transaction, email } = params;
+  const isTruthyFlag = (val: unknown): boolean =>
+    val === true || String(val || '').trim().toLowerCase() === 'true';
+
+  if (
+    isTruthyFlag(payload.is_test) ||
+    isTruthyFlag(payload.sandbox) ||
+    isTruthyFlag(payload.test) ||
+    isTruthyFlag(data.is_test) ||
+    isTruthyFlag(data.sandbox) ||
+    isTruthyFlag(purchase.is_test) ||
+    isTruthyFlag(purchase.sandbox)
+  ) {
+    return true;
+  }
+
+  const purchaseStatus = String(purchase.status || '').trim().toUpperCase();
+  if (purchaseStatus === 'TEST' || purchaseStatus === 'SANDBOX') {
+    return true;
+  }
+
+  const env = String(payload.environment || data.environment || '').trim().toLowerCase();
+  if (env === 'sandbox' || env === 'test') {
+    return true;
+  }
+
+  const hottokInBody = String(payload.hottok || '').trim().toLowerCase();
+  if (hottokInBody === 'test' || hottokInBody === 'sandbox') {
+    return true;
+  }
+
+  const upperTx = transaction.trim().toUpperCase();
+  if (
+    upperTx === 'HP16015479281022' ||
+    upperTx.startsWith('TEST') ||
+    upperTx.startsWith('SANDBOX') ||
+    upperTx.startsWith('HP000')
+  ) {
+    return true;
+  }
+
+  if (email.endsWith('@example.com') || email.endsWith('@test.com')) {
+    return true;
+  }
+
+  return false;
+}
+
+export async function processHotmartWebhookEvent(body: unknown): Promise<{
   processed: boolean;
   action: 'activated' | 'revoked' | 'ignored';
   record?: HotmartEntitlementRecord;
-} {
+  capi: MetaCapiResult;
+}> {
   const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const event = String(payload.event || '').trim().toUpperCase();
   const data = (payload.data && typeof payload.data === 'object' ? payload.data : {}) as Record<string, unknown>;
   const buyer = (data.buyer && typeof data.buyer === 'object' ? data.buyer : {}) as Record<string, unknown>;
   const subscriber = (data.subscriber && typeof data.subscriber === 'object' ? data.subscriber : {}) as Record<string, unknown>;
+  const subscriberPhone = (
+    subscriber.phone && typeof subscriber.phone === 'object' ? subscriber.phone : {}
+  ) as Record<string, unknown>;
   const purchase = (data.purchase && typeof data.purchase === 'object' ? data.purchase : {}) as Record<string, unknown>;
   const offer = (purchase.offer && typeof purchase.offer === 'object' ? purchase.offer : {}) as Record<string, unknown>;
   const price = (purchase.price && typeof purchase.price === 'object' ? purchase.price : {}) as Record<string, unknown>;
@@ -370,13 +430,28 @@ export function processHotmartWebhookEvent(body: unknown): {
 
   const rawEmail = String(buyer.email || subscriber.email || payload.email || '').trim().toLowerCase().slice(0, 254);
   if (!rawEmail || !rawEmail.includes('@')) {
-    return { processed: false, action: 'ignored' };
+    return { processed: false, action: 'ignored', capi: 'skipped' };
   }
 
   const buyerName = String(buyer.name || subscriber.name || payload.name || '').trim().slice(0, 120);
+  const buyerFirstName = String(buyer.first_name || '').trim().slice(0, 60);
+  const buyerLastName = String(buyer.last_name || '').trim().slice(0, 80);
+  const buyerPhone = String(
+    buyer.checkout_phone ||
+      buyer.phone ||
+      (subscriberPhone.dddCell && subscriberPhone.cell
+        ? `${subscriberPhone.dddCell}${subscriberPhone.cell}`
+        : subscriberPhone.dddPhone && subscriberPhone.phone
+          ? `${subscriberPhone.dddPhone}${subscriberPhone.phone}`
+          : ''),
+  )
+    .trim()
+    .slice(0, 32);
+  const buyerPhoneCode = String(buyer.checkout_phone_code || buyer.phone_code || '').trim().slice(0, 8);
   const offerCode = String(offer.code || subPlan.offer_code || payload.off || '').trim().slice(0, 40);
   const planName = String(subPlan.name || offer.name || '').trim().slice(0, 80);
   const priceValue = Number(price.value || 0);
+  const currencyValue = String(price.currency_value || 'BRL').trim().toUpperCase().slice(0, 10) || 'BRL';
   const transaction = String(purchase.transaction || subscription.subscriber_code || payload.transaction || '').trim().slice(0, 80);
 
   const activateEvents = new Set(['PURCHASE_APPROVED', 'PURCHASE_COMPLETE', 'SWITCH_PLAN']);
@@ -417,7 +492,7 @@ export function processHotmartWebhookEvent(body: unknown): {
   }
 
   if (!nextStatus) {
-    return { processed: true, action: 'ignored' };
+    return { processed: true, action: 'ignored', capi: 'skipped' };
   }
 
   // Subscriptions (monthly or annual) stay active without any artificial 30-day expiration
@@ -437,7 +512,40 @@ export function processHotmartWebhookEvent(body: unknown): {
   hotmartEntitlements.set(rawEmail, record);
   persistHotmartStore();
 
-  return { processed: true, action, record };
+  let capi: MetaCapiResult = 'skipped';
+  const isApprovedPurchase = event === 'PURCHASE_APPROVED' || event === 'PURCHASE_COMPLETE';
+  if (isApprovedPurchase) {
+    try {
+      const isTestEvent = isHotmartTestOrSandboxPayload({
+        payload,
+        data,
+        purchase,
+        transaction: record.transaction,
+        email: rawEmail,
+      });
+      capi = await sendMetaPurchase({
+        email: rawEmail,
+        buyerName: record.buyerName,
+        firstName: buyerFirstName,
+        lastName: buyerLastName,
+        phone: buyerPhone,
+        phoneCode: buyerPhoneCode,
+        transaction: record.transaction,
+        approvedDate: purchase.approved_date ?? purchase.order_date ?? payload.creation_date,
+        priceValue,
+        currency: currencyValue,
+        plan: resolvedPlan === 'premium' ? 'premium' : 'basic',
+        billingCycle: resolvedBillingCycle,
+        offerCode: record.offerCode,
+        isTestEvent,
+      });
+    } catch (err) {
+      console.error('[Hotmart Webhook] Unexpected error invoking Meta CAPI:', err);
+      capi = 'error';
+    }
+  }
+
+  return { processed: true, action, record, capi };
 }
 
 async function getHotmartApiAccessToken(): Promise<string | null> {

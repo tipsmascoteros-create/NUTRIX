@@ -272,7 +272,7 @@ export function createApiApp(): Express {
   });
 
   // Hotmart verified webhook (X-HOTMART-HOTTOK) with idempotency + automatic entitlement provisioning
-  app.post('/api/webhooks/hotmart', (req, res) => {
+  app.post('/api/webhooks/hotmart', async (req, res) => {
     const rawHeader = req.headers['x-hotmart-hottok'];
     const hottok = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
     if (!verifyHotmartWebhookToken(hottok)) {
@@ -280,17 +280,20 @@ export function createApiApp(): Express {
       return;
     }
 
-    const eventId = String(req.body?.id || req.body?.data?.purchase?.transaction || '');
     const eventType = String(req.body?.event || '');
+    const rawTransaction = String(req.body?.data?.purchase?.transaction || '');
+    const eventId = String(
+      req.body?.id || (rawTransaction ? `${eventType}_${rawTransaction}` : ''),
+    );
 
     if (eventId && !markHotmartEventProcessed(eventId)) {
-      res.status(200).json({ received: true, duplicate: true });
+      res.status(200).json({ received: true, duplicate: true, capi: 'skipped' });
       return;
     }
 
-    const outcome = processHotmartWebhookEvent(req.body);
+    const outcome = await processHotmartWebhookEvent(req.body);
     console.info(
-      `[Hotmart Webhook] Verified event ${eventType} (${eventId}) -> ${outcome.action}`,
+      `[Hotmart Webhook] Verified event ${eventType} (${eventId}) -> ${outcome.action} (capi: ${outcome.capi})`,
     );
     res.status(200).json({
       received: true,
@@ -299,6 +302,7 @@ export function createApiApp(): Express {
       plan: outcome.record?.plan || null,
       billingCycle: outcome.record?.billingCycle || null,
       status: outcome.record?.status || null,
+      capi: outcome.capi,
     });
   });
 

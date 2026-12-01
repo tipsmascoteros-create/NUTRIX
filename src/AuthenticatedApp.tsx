@@ -3,6 +3,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   collection,
   doc,
+  getDoc,
   onSnapshot,
   query,
   where,
@@ -11,14 +12,11 @@ import {
   BarChart3,
   CalendarDays,
   ChefHat,
-  Clock,
   Crown,
   LayoutDashboard,
-  Lock,
   LogOut,
   Mail,
   Package,
-  RefreshCw,
   Shield,
   Sparkles,
   User as UserIcon,
@@ -35,6 +33,7 @@ import { MealPlannerModule } from './components/MealPlannerModule.tsx';
 import { NutritionEconomyModule } from './components/NutritionEconomyModule.tsx';
 import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { PantryModule } from './components/PantryModule.tsx';
+import { PaywallGate } from './components/PaywallGate.tsx';
 import { ProfileAccountModule } from './components/ProfileAccountModule.tsx';
 import {
   UpgradeModal,
@@ -61,7 +60,6 @@ import {
 } from './lib/nutrixService.ts';
 import {
   DEFAULT_APP_CONFIG,
-  FREE_PLAN_MAX_RECIPES,
   normalizeEffectivePlan,
   type AppConfig,
   type EconomyEntry,
@@ -308,7 +306,7 @@ function NutrixWorkspace({
   }, [verifyEntitlements]);
 
   // Resolve effective plan from trusted sources (Admin, Firestore Admin-managed profile/entitlement, or Server-verified Hotmart).
-  // Users without an active paid subscription automatically start on Plano Grátis ('free') with 3 free recipes.
+  // Users without an active paid subscription remain on 'free' and are gated by PaywallGate until they activate a plan.
   const accessState = useMemo(() => {
     if (!profile) {
       return {
@@ -558,19 +556,6 @@ function NutrixWorkspace({
     [effectiveProfile],
   );
 
-  const openFreeLimitModal = useCallback(() => {
-    setUpgradeRequest({ mode: 'free_limit' });
-    if (effectiveProfile) {
-      void logAnalyticsEvent({
-        userId: effectiveProfile.uid,
-        eventName: 'free_limit_reached',
-        plan: effectiveProfile.plan,
-        metadata: 'free_3_recipes_exhausted',
-        analyticsConsent: effectiveProfile.analyticsConsent,
-      });
-    }
-  }, [effectiveProfile]);
-
   const openFeatureLock = useCallback(
     (featureKey: LockedFeatureKey) => {
       setUpgradeRequest({ mode: 'feature_lock', featureKey });
@@ -596,7 +581,7 @@ function NutrixWorkspace({
       if (auth.currentUser?.emailVerified) {
         await auth.currentUser.getIdToken(true);
         setEmailVerified(true);
-        setVerificationFeedback('E-mail confirmado! Suas 3 receitas grátis já estão liberadas.');
+        setVerificationFeedback('E-mail confirmado com sucesso!');
         await verifyEntitlements(auth.currentUser.email || '');
       } else {
         setVerificationFeedback(
@@ -635,6 +620,21 @@ function NutrixWorkspace({
     setEntitlementRechecking(true);
     setEntitlementStatusMsg('');
     try {
+      // Re-read user profile directly from Firestore first
+      const userSnap = await getDoc(doc(db, 'users', fbUser.uid));
+      let latestProfileActive = false;
+      if (userSnap.exists()) {
+        const latestProfile = userSnap.data() as UserProfile;
+        setProfile(latestProfile);
+        if (latestProfile.subscriptionStatus === 'active') {
+          latestProfileActive = true;
+          const unlockedPlan = normalizeEffectivePlan(latestProfile.plan, true);
+          setEntitlementStatusMsg(
+            `Assinatura confirmada! Seu acesso ao NUTRIX ${unlockedPlan === 'premium' ? 'Premium' : 'Básico'} já está liberado.`,
+          );
+        }
+      }
+
       let verified = emailVerified;
       if (!verified) {
         await fbUser.reload();
@@ -644,6 +644,11 @@ function NutrixWorkspace({
           verified = true;
         }
       }
+
+      if (latestProfileActive) {
+        return;
+      }
+
       if (!verified) {
         setEntitlementStatusMsg(
           'Confirme primeiro o link enviado para o seu e-mail para podermos sincronizar seu plano da Hotmart.',
@@ -703,19 +708,38 @@ function NutrixWorkspace({
     );
   }
 
-  const isFreePlan = effectiveProfile.plan === 'free';
+  // Paid-only gate: signed-in users without an active paid subscription cannot access the workspace
+  if (effectiveProfile.plan === 'free') {
+    return (
+      <>
+        <PaywallGate
+          profile={effectiveProfile}
+          userEmail={fbUser.email || effectiveProfile.email}
+          emailVerified={emailVerified}
+          waitingHotmartConfirmation={waitingHotmartConfirmation}
+          rechecking={entitlementRechecking}
+          statusMessage={entitlementStatusMsg}
+          resendingVerification={resendingVerification}
+          checkingVerification={checkingVerification}
+          verificationFeedback={verificationFeedback}
+          onRefreshPlan={() => void handleRefreshPaidPlan()}
+          onResendVerification={() => void handleResendEmail()}
+          onConfirmVerification={() => void handleConfirmEmailCheck()}
+          onLogout={() => void logoutUser()}
+          onOpenLegal={(tab) => setLegalTab(tab)}
+        />
+        <LegalModal tab={legalTab} onClose={() => setLegalTab(null)} onChangeTab={setLegalTab} />
+      </>
+    );
+  }
+
   const isBasicPlan = effectiveProfile.plan === 'basic';
-  const freeRecipesRemaining = Math.max(
-    0,
-    FREE_PLAN_MAX_RECIPES - (effectiveProfile.freeRecipesUsed ?? 0),
-  );
 
   const navItems: Array<{
     id: WorkspaceTab;
     label: string;
     shortLabel: string;
     icon: typeof LayoutDashboard;
-    lockedFeature?: LockedFeatureKey;
   }> = [
     { id: 'dashboard', label: 'Painel Inicial', shortLabel: 'Início', icon: LayoutDashboard },
     { id: 'pantry', label: 'Minha Despensa', shortLabel: 'Despensa', icon: Package },
@@ -725,14 +749,12 @@ function NutrixWorkspace({
       label: 'Planejador & Compras',
       shortLabel: 'Semana',
       icon: CalendarDays,
-      lockedFeature: isFreePlan ? 'planner' : undefined,
     },
     {
       id: 'nutrition_economy',
       label: 'Nutrição & Economia',
       shortLabel: 'Economia',
       icon: BarChart3,
-      lockedFeature: isFreePlan ? 'economy' : undefined,
     },
     { id: 'account', label: 'Conta & LGPD', shortLabel: 'Conta', icon: UserIcon },
   ];
@@ -742,29 +764,14 @@ function NutrixWorkspace({
   }
 
   const handleSelectTab = (tab: WorkspaceTab) => {
-    if (isFreePlan && tab === 'planner') {
-      openFeatureLock('planner');
-      return;
-    }
-    if (isFreePlan && tab === 'nutrition_economy') {
-      openFeatureLock('economy');
-      return;
-    }
     setActiveTab(tab);
     if (tab !== 'chef') setPrioritizeExpiringInChef(false);
   };
 
-  const safeActiveTab: WorkspaceTab =
-    isFreePlan && (activeTab === 'planner' || activeTab === 'nutrition_economy')
-      ? 'dashboard'
-      : activeTab;
+  const safeActiveTab: WorkspaceTab = activeTab;
 
   const planBadgeLabel =
-    effectiveProfile.plan === 'premium'
-      ? 'Plano Premium'
-      : effectiveProfile.plan === 'basic'
-        ? 'Plano Básico'
-        : 'Plano Grátis';
+    effectiveProfile.plan === 'premium' ? 'Plano Premium' : 'Plano Básico';
 
   return (
     <div className="min-h-screen bg-[#F5F7F5] text-[#111B17] flex">
@@ -782,7 +789,6 @@ function NutrixWorkspace({
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = safeActiveTab === item.id;
-              const isLocked = Boolean(item.lockedFeature);
               return (
                 <button
                   key={item.id}
@@ -791,18 +797,13 @@ function NutrixWorkspace({
                   className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors ${
                     active
                       ? 'bg-[#C3F28B] text-[#173D32] font-semibold'
-                      : isLocked
-                        ? 'text-white/60 hover:bg-white/10 hover:text-white'
-                        : 'text-white/85 hover:bg-white/10 hover:text-white'
+                      : 'text-white/85 hover:bg-white/10 hover:text-white'
                   }`}
                 >
                   <span className="flex items-center gap-3 min-w-0">
                     <Icon className="w-4 h-4 shrink-0" />
                     <span className="truncate">{item.label}</span>
                   </span>
-                  {isLocked && (
-                    <Lock className="w-3.5 h-3.5 shrink-0 text-[#C3F28B]/80" aria-label="Bloqueado no plano grátis" />
-                  )}
                 </button>
               );
             })}
@@ -810,26 +811,22 @@ function NutrixWorkspace({
         </div>
 
         <div className="space-y-3 pt-4 border-t border-white/15">
-          {(isFreePlan || isBasicPlan) && (
+          {isBasicPlan && (
             <button
               type="button"
               onClick={() =>
                 openUpgrade(
-                  isFreePlan
-                    ? 'Escolha o Básico (R$ 19/mês) ou Premium (R$ 37/mês) para cozinhar sem limites e liberar foto da geladeira, planejador semanal e economia.'
-                    : 'Evolua para o NUTRIX Premium (R$ 37,00/mês) e desbloqueie foto da geladeira, despensa ilimitada, planejador semanal e análise econômica.',
+                  'Evolua para o NUTRIX Premium (R$ 37,00/mês) e desbloqueie foto da geladeira, despensa ilimitada, planejador semanal e análise econômica.',
                 )
               }
               className="w-full p-3.5 rounded-xl bg-white/10 hover:bg-white/15 text-left transition-colors"
             >
               <div className="flex items-center gap-2 text-xs font-semibold text-[#C3F28B]">
                 <Crown className="w-4 h-4" />
-                <span>{isFreePlan ? 'Ver planos NUTRIX' : 'NUTRIX Premium'}</span>
+                <span>NUTRIX Premium</span>
               </div>
               <p className="text-[11px] text-white/80 mt-1">
-                {isFreePlan
-                  ? `${freeRecipesRemaining} de ${FREE_PLAN_MAX_RECIPES} receitas grátis restantes · Planos a partir de R$ 19/mês`
-                  : `Desbloquear todos os recursos por R$ ${config.premiumPriceBrl},00/mês`}
+                Desbloquear todos os recursos por R$ {config.premiumPriceBrl},00/mês
               </p>
             </button>
           )}
@@ -857,19 +854,15 @@ function NutrixWorkspace({
         <header className="lg:hidden sticky top-0 z-30 h-13 bg-[#173D32] text-white px-4 flex items-center justify-between">
           <span className="font-display text-lg font-bold tracking-tight">NUTRIX</span>
           <div className="flex items-center gap-3">
-            {(isFreePlan || isBasicPlan) && (
+            {isBasicPlan && (
               <button
                 type="button"
                 onClick={() =>
-                  openUpgrade(
-                    isFreePlan
-                      ? 'Assine o NUTRIX Básico (R$ 19/mês) ou Premium (R$ 37/mês) e desbloqueie todos os recursos.'
-                      : 'Desbloqueie o NUTRIX Premium por R$ 37,00/mês.',
-                  )
+                  openUpgrade('Desbloqueie o NUTRIX Premium por R$ 37,00/mês.')
                 }
                 className="px-3 py-1 rounded-lg bg-[#C3F28B] text-[#173D32] text-xs font-bold whitespace-nowrap"
               >
-                {isFreePlan ? 'Ver planos' : 'Premium'}
+                Premium
               </button>
             )}
             <button
@@ -884,42 +877,6 @@ function NutrixWorkspace({
         </header>
 
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 pb-24 lg:pb-10">
-          {waitingHotmartConfirmation && isFreePlan && (
-            <div className="mb-5 rounded-2xl bg-amber-50 border border-amber-300/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#173D32] text-[#C3F28B] flex items-center justify-center shrink-0 mt-0.5">
-                  <Clock className="w-4 h-4" />
-                </div>
-                <div className="space-y-1">
-                  <p className="text-sm font-medium text-[#111B17] leading-snug">
-                    Estamos confirmando seu pagamento com a Hotmart. Isso leva até alguns minutos.
-                    Confira se você entrou com o e-mail usado na compra:{' '}
-                    <strong className="font-semibold break-all">
-                      {fbUser.email || effectiveProfile.email}
-                    </strong>
-                    .
-                  </p>
-                  {entitlementStatusMsg && (
-                    <p className="text-xs font-medium text-[#173D32] leading-snug">
-                      {entitlementStatusMsg}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={entitlementRechecking}
-                onClick={() => void handleRefreshPaidPlan()}
-                className="px-4 py-2 rounded-xl bg-[#173D32] text-white text-xs font-semibold hover:bg-[#0F2B23] disabled:opacity-60 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 self-start sm:self-center"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 text-[#C3F28B] ${entitlementRechecking ? 'animate-spin' : ''}`}
-                />
-                <span>{entitlementRechecking ? 'Atualizando...' : 'Atualizar'}</span>
-              </button>
-            </div>
-          )}
-
           {!emailVerified && safeActiveTab !== 'chef' && (
             <div className="mb-5 rounded-2xl bg-[#E7EFEA] border border-[#173D32]/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">
@@ -928,7 +885,7 @@ function NutrixWorkspace({
                 </div>
                 <div className="space-y-1">
                   <p className="text-sm font-semibold text-[#111B17] leading-snug">
-                    Enviamos um link para seu e-mail. Confirme para liberar suas 3 receitas grátis
+                    Enviamos um link para seu e-mail. Confirme para liberar o Chef NUTRIX
                   </p>
                   {fbUser.email && (
                     <p className="text-xs text-[#455750]">
@@ -1008,11 +965,10 @@ function NutrixWorkspace({
               initialPrioritizeExpiring={prioritizeExpiringInChef}
               initialRecipeId={initialChefRecipeId}
               onOpenUpgrade={openUpgrade}
-              onOpenFreeLimit={openFreeLimitModal}
             />
           )}
 
-          {safeActiveTab === 'planner' && !isFreePlan && (
+          {safeActiveTab === 'planner' && (
             <MealPlannerModule
               profile={effectiveProfile}
               config={config}
@@ -1024,7 +980,7 @@ function NutrixWorkspace({
             />
           )}
 
-          {safeActiveTab === 'nutrition_economy' && !isFreePlan && (
+          {safeActiveTab === 'nutrition_economy' && (
             <NutritionEconomyModule
               profile={effectiveProfile}
               pantry={pantry}
@@ -1060,26 +1016,16 @@ function NutrixWorkspace({
           {navItems.slice(0, 6).map((item) => {
             const Icon = item.icon;
             const active = safeActiveTab === item.id;
-            const isLocked = Boolean(item.lockedFeature);
             return (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => handleSelectTab(item.id)}
                 className={`relative flex flex-col items-center justify-center gap-0.5 px-2 py-1 text-[10px] font-medium ${
-                  active
-                    ? 'text-[#173D32] font-bold'
-                    : isLocked
-                      ? 'text-[#899992]'
-                      : 'text-[#6B7D75]'
+                  active ? 'text-[#173D32] font-bold' : 'text-[#6B7D75]'
                 }`}
               >
-                <span className="relative">
-                  <Icon className="w-4 h-4" />
-                  {isLocked && (
-                    <Lock className="w-2.5 h-2.5 text-[#173D32] absolute -top-1 -right-2" />
-                  )}
-                </span>
+                <Icon className="w-4 h-4" />
                 <span className="whitespace-nowrap">{item.shortLabel}</span>
               </button>
             );

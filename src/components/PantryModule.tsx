@@ -4,7 +4,6 @@ import {
   Camera,
   Check,
   Edit3,
-  Lock,
   Plus,
   Search,
   Trash2,
@@ -24,7 +23,6 @@ import {
   updatePantryItem,
 } from '../lib/nutrixService.ts';
 import {
-  FREE_PLAN_MAX_INGREDIENTS,
   PANTRY_CATEGORY_LABELS,
   STORAGE_LOCATION_LABELS,
   type AppConfig,
@@ -54,15 +52,9 @@ export function PantryModule({
   config,
   pantry,
   onOpenUpgrade,
-  onOpenFeatureLock,
 }: PantryModuleProps) {
-  const isFree = profile.plan === 'free';
   const isPremium = profile.plan === 'premium';
-  const maxIngredients = isPremium
-    ? Number.POSITIVE_INFINITY
-    : isFree
-      ? FREE_PLAN_MAX_INGREDIENTS
-      : config.freeMaxIngredients;
+  const maxIngredients = isPremium ? Number.POSITIVE_INFINITY : config.freeMaxIngredients;
   const activeItems = useMemo(
     () => pantry.filter((i) => i.status === 'available' && i.quantity > 0),
     [pantry],
@@ -192,13 +184,11 @@ export function PantryModule({
         userId: profile.uid,
         eventName: 'free_limit_reached',
         plan: profile.plan,
-        metadata: isFree ? 'pantry_free_10_limit' : 'pantry_basic_limit',
+        metadata: 'pantry_basic_limit',
         analyticsConsent: profile.analyticsConsent,
       });
       onOpenUpgrade(
-        isFree
-          ? `Você atingiu o limite de ${FREE_PLAN_MAX_INGREDIENTS} ingredientes ativos do Plano Grátis. Assine o NUTRIX Básico (30 ingredientes) ou Premium (despensa ilimitada) para continuar.`
-          : `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes ativos do NUTRIX Básico. No NUTRIX Premium sua despensa e geladeira são ilimitadas com alertas de validade.`,
+        `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes ativos do NUTRIX Básico. No NUTRIX Premium sua despensa e geladeira são ilimitadas com alertas de validade.`,
       );
       return;
     }
@@ -312,10 +302,6 @@ export function PantryModule({
 
   // Module 2 — Photo Recognition Handler
   const handleTriggerPhotoScan = () => {
-    if (isFree) {
-      onOpenFeatureLock('photo');
-      return;
-    }
     if (!isPremium) {
       void logAnalyticsEvent({
         userId: profile.uid,
@@ -430,9 +416,7 @@ export function PantryModule({
           <p className="text-sm text-[#455750] mt-1">
             {isPremium
               ? `${activeItems.length} ingrediente(s) ativo(s) · Controle ilimitado com alertas de validade`
-              : isFree
-                ? `${activeItems.length} de ${FREE_PLAN_MAX_INGREDIENTS} ingredientes ativos no Plano Grátis`
-                : `${activeItems.length} de ${config.freeMaxIngredients} ingredientes ativos no plano Básico`}
+              : `${activeItems.length} de ${config.freeMaxIngredients} ingredientes ativos no plano Básico`}
           </p>
         </div>
 
@@ -449,21 +433,15 @@ export function PantryModule({
             type="button"
             disabled={scanning}
             onClick={handleTriggerPhotoScan}
-            className={`px-4 py-2.5 rounded-xl border text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap ${
-              isFree
-                ? 'border-[#DCE4DF] bg-[#F5F7F5] text-[#455750] hover:border-[#173D32] hover:text-[#173D32]'
-                : 'border-[#173D32] bg-white text-[#173D32] hover:bg-[#F5F7F5]'
-            }`}
+            className="px-4 py-2.5 rounded-xl border border-[#173D32] bg-white text-[#173D32] hover:bg-[#F5F7F5] text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap"
           >
-            {isFree ? <Lock className="w-4 h-4 text-[#173D32]" /> : <Camera className="w-4 h-4" />}
+            <Camera className="w-4 h-4" />
             <span>
               {scanning
                 ? 'Analisando foto...'
                 : isPremium
                   ? 'Foto da geladeira'
-                  : isFree
-                    ? 'Foto da geladeira'
-                    : 'Foto da geladeira (Premium)'}
+                  : 'Foto da geladeira (Premium)'}
             </span>
           </button>
 
@@ -472,9 +450,7 @@ export function PantryModule({
             onClick={() => {
               if (reachedIngredientLimit) {
                 onOpenUpgrade(
-                  isFree
-                    ? `Você atingiu o limite de ${FREE_PLAN_MAX_INGREDIENTS} ingredientes do Plano Grátis. Assine o Básico (30 ingredientes) ou Premium (despensa ilimitada).`
-                    : `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes do plano Básico. Desbloqueie despensa ilimitada no NUTRIX Premium.`,
+                  `Você atingiu o limite de ${config.freeMaxIngredients} ingredientes do plano Básico. Desbloqueie despensa ilimitada no NUTRIX Premium.`,
                 );
                 return;
               }

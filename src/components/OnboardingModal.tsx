@@ -174,7 +174,7 @@ export function OnboardingModal({
         return;
       }
 
-      setStatusMessage('Chef NUTRIX criando sua 1ª receita grátis...');
+      setStatusMessage('Chef NUTRIX criando sua 1ª receita...');
 
       const res = await apiFetch<{
         recipes: Array<Omit<SavedRecipe, 'id' | 'userId' | 'createdAt' | 'updatedAt'>>;
@@ -243,11 +243,7 @@ export function OnboardingModal({
         <div className="bg-[#173D32] text-white p-6 sm:p-7">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-lg bg-white/10 border border-white/15 text-xs font-semibold text-[#C3F28B]">
             <ChefHat className="w-3.5 h-3.5" />
-            <span>
-              {profile.plan === 'free'
-                ? 'Você tem 3 receitas grátis'
-                : 'Primeira receita em menos de 1 minuto'}
-            </span>
+            <span>Primeira receita em menos de 1 minuto</span>
           </div>
           <h2 className="font-display text-2xl sm:text-3xl font-bold mt-3 leading-tight">
             Bem-vindo, {firstName}!
@@ -393,9 +389,7 @@ export function OnboardingModal({
                     : 'Salvando seus ingredientes...'
                   : !emailVerified
                     ? 'Salvar ingredientes e ir para o Chef'
-                    : profile.plan === 'free'
-                      ? 'Gerar minha 1ª receita grátis'
-                      : 'Gerar minha 1ª receita agora'}
+                    : 'Gerar minha 1ª receita agora'}
               </span>
               {!submitting && <ArrowRight className="w-4 h-4 text-[#C3F28B]" />}
             </button>

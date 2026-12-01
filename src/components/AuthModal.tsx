@@ -154,19 +154,15 @@ export function AuthModal({
             {mode === 'login'
               ? 'Entrar na sua cozinha inteligente'
               : mode === 'register'
-                ? fromHotmartPurchase
-                  ? 'Crie sua conta no NUTRIX'
-                  : 'Crie sua conta grátis no NUTRIX'
+                ? 'Crie sua conta com o e-mail da sua compra'
                 : 'Recuperar acesso'}
           </h2>
           <p className="text-sm text-[#52635B] mt-1">
             {mode === 'reset'
               ? 'Informe seu e-mail cadastrado para receber o link de redefinição.'
               : mode === 'register'
-                ? fromHotmartPurchase
-                  ? 'Leva menos de 30 segundos para liberar seu acesso.'
-                  : 'Teste 3 receitas grátis com os ingredientes da sua casa · Sem cartão de crédito · Leva 30 segundos.'
-                : 'Entre para acessar suas receitas, despensa ou assinatura ativa.'}
+                ? 'Use o mesmo e-mail da sua compra na Hotmart para liberar seu plano automaticamente.'
+                : 'Entre para acessar suas receitas, despensa e assinatura ativa.'}
           </p>
         </div>
 
@@ -317,7 +313,7 @@ export function AuthModal({
               : mode === 'login'
                 ? 'Entrar com e-mail'
                 : mode === 'register'
-                  ? 'Criar conta grátis com e-mail'
+                  ? 'Criar conta com e-mail'
                   : 'Enviar link de recuperação'}
           </button>
         </form>

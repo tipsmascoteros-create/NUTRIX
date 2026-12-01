@@ -1,13 +1,11 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import heroImg800 from '../assets/images/nutrix-hero-800.webp';
 import heroImg1600 from '../assets/images/nutrix-hero-1600.webp';
 import {
   getHotmartCheckoutUrl,
   HOTMART_CHECKOUT_URLS,
-  trackFreeTrialLead,
   trackPlanCheckoutClick,
   type BillingCycle,
-  type CheckoutPlan,
 } from '../lib/checkoutLinks.ts';
 import type { LegalTab } from './LegalModal.tsx';
 
@@ -141,44 +139,6 @@ function LockIcon({ className }: { className?: string }) {
   );
 }
 
-function CloseIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </svg>
-  );
-}
-
-const PRE_CHECKOUT_SKIPPED_KEY = 'nutrix_pre_checkout_modal_skipped';
-
-function hasSkippedPreCheckoutModal(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.sessionStorage.getItem(PRE_CHECKOUT_SKIPPED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function markPreCheckoutModalSkipped(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.sessionStorage.setItem(PRE_CHECKOUT_SKIPPED_KEY, '1');
-  } catch {
-    // Ignore storage errors (e.g., restricted private mode)
-  }
-}
-
 function DeferredDemoVideo() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const isVisibleRef = useRef(false);
@@ -261,8 +221,8 @@ function DeferredDemoVideo() {
 }
 
 interface LandingPageProps {
-  onStartBasic: () => void;
-  onStartPremium: () => void;
+  onStartBasic?: () => void;
+  onStartPremium?: () => void;
   onOpenLogin: () => void;
   onOpenLegal: (tab: LegalTab) => void;
 }
@@ -335,10 +295,6 @@ const DIFFERENTIATORS = [
 
 const FAQS = [
   {
-    q: 'Posso testar antes de pagar?',
-    a: 'Sim! Você pode criar sua conta grátis agora mesmo, sem cartão de crédito, cadastrar até 10 ingredientes que tem em casa e gerar 3 receitas personalizadas com o Chef NUTRIX antes de decidir assinar um plano.',
-  },
-  {
     q: 'E se eu não gostar?',
     a: 'Você tem a Garantia Geladeira Inteligente: 7 dias para usar o NUTRIX. Se não conseguir preparar pelo menos 3 refeições com o que já tinha em casa, ou simplesmente não gostar, é só solicitar o reembolso pela Hotmart e devolvemos 100% do valor. Sem perguntas.',
   },
@@ -381,61 +337,19 @@ const FAQS = [
 ];
 
 export function LandingPage({
-  onStartBasic,
   onOpenLogin,
   onOpenLegal,
 }: LandingPageProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
-  const [pendingCheckout, setPendingCheckout] = useState<{
-    plan: CheckoutPlan;
-    billingCycle: BillingCycle;
-  } | null>(null);
-  const [preCheckoutSkipped, setPreCheckoutSkipped] = useState<boolean>(() =>
-    hasSkippedPreCheckoutModal(),
-  );
 
   const isAnnual = billingCycle === 'annual';
 
-  useEffect(() => {
-    if (!pendingCheckout) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setPendingCheckout(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [pendingCheckout]);
-
-  const handleStartFreeTrial = () => {
-    trackFreeTrialLead();
-    onStartBasic();
-  };
-
-  const handlePlanCheckoutLinkClick = (
-    plan: CheckoutPlan,
-    cycle: BillingCycle,
-    event: MouseEvent<HTMLAnchorElement>,
-  ) => {
-    if (!preCheckoutSkipped && !hasSkippedPreCheckoutModal()) {
-      event.preventDefault();
-      setPendingCheckout({ plan, billingCycle: cycle });
-      return;
+  const scrollToPlans = () => {
+    const el = document.getElementById('planos');
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth' });
     }
-    trackPlanCheckoutClick(plan, cycle);
-  };
-
-  const handleTryFreeFromModal = () => {
-    setPendingCheckout(null);
-    handleStartFreeTrial();
-  };
-
-  const handleContinueToHotmart = (plan: CheckoutPlan, cycle: BillingCycle) => {
-    markPreCheckoutModalSkipped();
-    setPreCheckoutSkipped(true);
-    trackPlanCheckoutClick(plan, cycle);
-    setPendingCheckout(null);
   };
 
   return (
@@ -475,11 +389,10 @@ export function LandingPage({
             </button>
             <button
               type="button"
-              onClick={handleStartFreeTrial}
+              onClick={scrollToPlans}
               className="px-3.5 sm:px-4 py-2 rounded-xl bg-[#C3F28B] text-[#0F2B23] text-xs font-bold hover:bg-[#B1E872] transition-colors whitespace-nowrap shrink-0"
             >
-              <span className="sm:hidden">Testar grátis</span>
-              <span className="hidden sm:inline">TESTAR GRÁTIS — 3 receitas, sem cartão</span>
+              Ver planos
             </button>
           </div>
         </div>
@@ -514,14 +427,14 @@ export function LandingPage({
           <div className="mt-8 flex flex-col items-center justify-center gap-2.5">
             <button
               type="button"
-              onClick={handleStartFreeTrial}
+              onClick={scrollToPlans}
               className="px-6 py-3.5 rounded-xl bg-[#173D32] text-white font-bold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm"
             >
-              <span>TESTAR GRÁTIS — 3 receitas, sem cartão</span>
+              <span>QUERO O NUTRIX — a partir de R$&nbsp;15,83/mês</span>
               <ArrowRightIcon className="w-4 h-4 text-[#C3F28B] shrink-0" />
             </button>
             <span className="text-xs sm:text-sm font-medium text-[#52635B]">
-              Sem cartão de crédito · Gostou? Assine com garantia de 7 dias
+              🛡️ Garantia de 7 dias: não gostou, devolvemos 100% do valor
             </span>
           </div>
         </div>
@@ -625,10 +538,10 @@ export function LandingPage({
         <div className="mt-8 flex justify-center">
           <button
             type="button"
-            onClick={handleStartFreeTrial}
+            onClick={scrollToPlans}
             className="px-6 py-3 rounded-xl border border-[#173D32] bg-white text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors inline-flex items-center justify-center gap-2"
           >
-            <span>Testar grátis agora</span>
+            <span>Escolher meu plano</span>
             <ArrowRightIcon className="w-4 h-4 shrink-0" />
           </button>
         </div>
@@ -664,10 +577,10 @@ export function LandingPage({
             <div className="mt-6 flex justify-center">
               <button
                 type="button"
-                onClick={handleStartFreeTrial}
+                onClick={scrollToPlans}
                 className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm sm:text-base hover:bg-[#B1E872] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm text-center"
               >
-                <span>TESTAR GRÁTIS — 3 receitas, sem cartão</span>
+                <span>Escolher meu plano</span>
                 <ArrowRightIcon className="w-4 h-4 shrink-0" />
               </button>
             </div>
@@ -702,24 +615,6 @@ export function LandingPage({
                 </strong>
               </p>
             )}
-          </div>
-
-          <div className="mb-8 rounded-2xl bg-[#F5F7F5] border border-[#DCE4DF] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <p className="font-display text-lg font-bold text-[#173D32]">
-                Ainda em dúvida? Comece grátis
-              </p>
-              <p className="text-sm text-[#455750] mt-0.5">
-                Crie sua conta em 30 segundos e teste 3 receitas personalizadas com os ingredientes da sua casa — sem cartão de crédito.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleStartFreeTrial}
-              className="px-5 py-2.5 rounded-xl border border-[#173D32] bg-white text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              Criar conta grátis
-            </button>
           </div>
 
           {/* Seletor Mensal / Anual */}
@@ -822,7 +717,7 @@ export function LandingPage({
                   href={getHotmartCheckoutUrl('basic', billingCycle)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={(e) => handlePlanCheckoutLinkClick('basic', billingCycle, e)}
+                  onClick={() => trackPlanCheckoutClick('basic', billingCycle)}
                   className="w-full py-3.5 px-5 rounded-xl bg-white border border-[#173D32] text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors block text-center"
                 >
                   {isAnnual ? 'ASSINAR BÁSICO ANUAL' : 'ASSINAR NUTRIX BÁSICO'}
@@ -892,7 +787,7 @@ export function LandingPage({
                   href={getHotmartCheckoutUrl('premium', billingCycle)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  onClick={(e) => handlePlanCheckoutLinkClick('premium', billingCycle, e)}
+                  onClick={() => trackPlanCheckoutClick('premium', billingCycle)}
                   className="w-full py-3.5 px-5 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors block text-center"
                 >
                   {isAnnual ? 'QUERO O PREMIUM ANUAL' : 'QUERO MEU NUTRIX PREMIUM'}
@@ -1024,14 +919,14 @@ export function LandingPage({
             <div className="flex flex-col items-center gap-1.5 w-full sm:w-auto">
               <button
                 type="button"
-                onClick={handleStartFreeTrial}
+                onClick={scrollToPlans}
                 className="w-full sm:w-auto px-7 py-4 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm sm:text-base hover:bg-[#B1E872] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm text-center"
               >
-                <span>TESTAR GRÁTIS — 3 receitas, sem cartão</span>
+                <span>Escolher meu plano</span>
                 <ArrowRightIcon className="w-4 h-4 shrink-0" />
               </button>
-              <span className="text-xs text-white/75 text-center">
-                Sem cartão de crédito · Gostou? Assine com garantia de 7 dias
+              <span className="text-xs text-white/80 text-center">
+                🛡️ Garantia de 7 dias: não gostou, devolvemos 100% do valor
               </span>
             </div>
 
@@ -1040,7 +935,7 @@ export function LandingPage({
                 href={HOTMART_CHECKOUT_URLS.basic}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => handlePlanCheckoutLinkClick('basic', 'monthly', e)}
+                onClick={() => trackPlanCheckoutClick('basic', 'monthly')}
                 className="w-full sm:w-auto px-6 py-3 rounded-xl border border-white/30 text-white font-semibold text-sm hover:bg-white/10 transition-colors text-center whitespace-nowrap"
               >
                 Assinar Básico · R$&nbsp;19,00/mês
@@ -1049,7 +944,7 @@ export function LandingPage({
                 href={HOTMART_CHECKOUT_URLS.premium}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => handlePlanCheckoutLinkClick('premium', 'monthly', e)}
+                onClick={() => trackPlanCheckoutClick('premium', 'monthly')}
                 className="w-full sm:w-auto px-6 py-3 rounded-xl border border-[#C3F28B]/75 text-[#C3F28B] font-bold text-sm hover:bg-[#C3F28B]/15 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <span>QUERO MEU NUTRIX PREMIUM</span>
@@ -1094,65 +989,6 @@ export function LandingPage({
           </div>
         </div>
       </footer>
-      {/* Modal pré-checkout: convite para testar grátis antes de assinar */}
-      {pendingCheckout && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="pre-checkout-modal-title"
-          onClick={() => setPendingCheckout(null)}
-          className="fixed inset-0 z-50 bg-[#0D1E18]/65 backdrop-blur-[2px] flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-md rounded-2xl bg-white border border-[#DCE4DF] shadow-2xl p-6 sm:p-7 text-center"
-          >
-            <button
-              type="button"
-              onClick={() => setPendingCheckout(null)}
-              aria-label="Fechar"
-              className="absolute top-3.5 right-3.5 p-1.5 rounded-lg text-[#52635B] hover:text-[#111B17] hover:bg-[#F5F7F5] transition-colors"
-            >
-              <CloseIcon className="w-5 h-5" />
-            </button>
-
-            <h2
-              id="pre-checkout-modal-title"
-              className="font-display text-2xl font-bold text-[#111B17] leading-tight pr-6 sm:pr-0"
-            >
-              Que tal testar antes? 🍳
-            </h2>
-
-            <p className="mt-3 text-sm sm:text-[15px] text-[#455750] leading-relaxed">
-              Crie sua conta grátis e gere 3 receitas com o que você tem em casa — sem cartão. Se
-              gostar, assina depois com a Garantia Geladeira Inteligente de 7 dias.
-            </p>
-
-            <div className="mt-6 flex flex-col items-center gap-3">
-              <button
-                type="button"
-                onClick={handleTryFreeFromModal}
-                className="w-full py-3.5 px-5 rounded-xl bg-[#173D32] text-white font-bold text-sm sm:text-base hover:bg-[#0F2B23] transition-colors inline-flex items-center justify-center gap-2 shadow-sm"
-              >
-                <span>Testar grátis primeiro</span>
-                <ArrowRightIcon className="w-4 h-4 text-[#C3F28B] shrink-0" />
-              </button>
-
-              <a
-                href={getHotmartCheckoutUrl(pendingCheckout.plan, pendingCheckout.billingCycle)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() =>
-                  handleContinueToHotmart(pendingCheckout.plan, pendingCheckout.billingCycle)
-                }
-                className="text-xs sm:text-sm font-medium text-[#52635B] hover:text-[#111B17] underline underline-offset-4 transition-colors py-1"
-              >
-                Não, quero assinar agora
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

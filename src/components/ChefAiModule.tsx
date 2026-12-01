@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { isBasicPantryStaple } from '../data/tacoDatabase.ts';
-import { ApiError, apiFetch } from '../lib/apiClient.ts';
+import { apiFetch } from '../lib/apiClient.ts';
 import { formatBrl, getCurrentIsoWeekKey, getTodayIso } from '../lib/formatters.ts';
 import {
   addNutritionLog,
@@ -27,13 +27,12 @@ import {
   updateUserProfileFields,
 } from '../lib/nutrixService.ts';
 import { FoodImage } from './FoodImage.tsx';
-import {
-  FREE_PLAN_MAX_RECIPES,
-  type AppConfig,
-  type MealType,
-  type PantryItem,
-  type SavedRecipe,
-  type UserProfile,
+import type {
+  AppConfig,
+  MealType,
+  PantryItem,
+  SavedRecipe,
+  UserProfile,
 } from '../types/nutrix.ts';
 
 interface ChefAiModuleProps {
@@ -51,7 +50,6 @@ interface ChefAiModuleProps {
   initialPrioritizeExpiring?: boolean;
   initialRecipeId?: string | null;
   onOpenUpgrade: (reason: string) => void;
-  onOpenFreeLimit: () => void;
 }
 
 const RECIPE_FILTERS = [
@@ -118,28 +116,13 @@ export function ChefAiModule({
   initialPrioritizeExpiring = false,
   initialRecipeId = null,
   onOpenUpgrade,
-  onOpenFreeLimit,
 }: ChefAiModuleProps) {
-  const isFree = profile.plan === 'free';
   const isBasic = profile.plan === 'basic';
   const isPremium = profile.plan === 'premium';
   const currentWeek = getCurrentIsoWeekKey();
   const weeklyUsed =
     profile.weeklyRecipesResetAt === currentWeek ? profile.weeklyRecipesCount : 0;
   const remainingBasicWeekly = Math.max(0, config.freeWeeklyRecipes - weeklyUsed);
-
-  const [localFreeUsedFloor, setLocalFreeUsedFloor] = useState(0);
-  const freeUsed = Math.max(profile.freeRecipesUsed ?? 0, localFreeUsedFloor);
-  const freeRemaining = Math.max(0, FREE_PLAN_MAX_RECIPES - freeUsed);
-
-  const freeCounterLabel =
-    freeRemaining >= 3
-      ? 'Você tem 3 receitas grátis'
-      : freeRemaining === 2
-        ? 'Restam 2 receitas grátis'
-        : freeRemaining === 1
-          ? 'Última receita grátis'
-          : 'Você usou suas 3 receitas grátis';
 
   const [customPrompt, setCustomPrompt] = useState(
     initialPrioritizeExpiring
@@ -170,8 +153,8 @@ export function ChefAiModule({
   }, [initialRecipeId]);
 
   const visibleRecipes = useMemo(
-    () => (isPremium || isFree ? recipes : recipes.slice(0, config.freeHistoryLimit)),
-    [recipes, isPremium, isFree, config.freeHistoryLimit],
+    () => (isPremium ? recipes : recipes.slice(0, config.freeHistoryLimit)),
+    [recipes, isPremium, config.freeHistoryLimit],
   );
 
   const selectedRecipe = useMemo(() => {
@@ -194,13 +177,8 @@ export function ChefAiModule({
 
     if (!emailVerified) {
       setError(
-        'Enviamos um link para seu e-mail. Confirme para liberar suas 3 receitas grátis e clique em "Já confirmei" acima.',
+        'Enviamos um link para seu e-mail. Confirme para liberar o Chef NUTRIX e clique em "Já confirmei" acima.',
       );
-      return;
-    }
-
-    if (isFree && freeUsed >= FREE_PLAN_MAX_RECIPES) {
-      onOpenFreeLimit();
       return;
     }
 
@@ -228,7 +206,6 @@ export function ChefAiModule({
 
       const res = await apiFetch<{
         recipes: Array<Omit<SavedRecipe, 'id' | 'userId' | 'createdAt' | 'updatedAt'>>;
-        freeRecipesUsed?: number;
       }>('/api/ai/recipes', {
         method: 'POST',
         body: JSON.stringify({
@@ -244,19 +221,13 @@ export function ChefAiModule({
         }),
       });
 
-      if (typeof res.freeRecipesUsed === 'number') {
-        setLocalFreeUsedFloor((prev) => Math.max(prev, res.freeRecipesUsed as number));
-      }
-
       let firstNewId: string | null = null;
       for (const rec of res.recipes) {
         const id = await saveGeneratedRecipe(profile.uid, rec);
         if (!firstNewId) firstNewId = id;
       }
 
-      if (!isFree) {
-        await incrementWeeklyRecipeCounter(profile);
-      }
+      await incrementWeeklyRecipeCounter(profile);
 
       if (recipes.length === 0) {
         void logAnalyticsEvent({
@@ -274,11 +245,6 @@ export function ChefAiModule({
       }
       setToast(`${res.recipes.length} nova(s) receita(s) criada(s) com cálculo nutricional completo!`);
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'FREE_LIMIT_REACHED') {
-        setLocalFreeUsedFloor(FREE_PLAN_MAX_RECIPES);
-        onOpenFreeLimit();
-        return;
-      }
       const msg = err instanceof Error ? err.message : 'Erro ao gerar receitas.';
       setError(msg);
       void logAnalyticsEvent({
@@ -375,60 +341,9 @@ export function ChefAiModule({
           <p className="text-sm text-[#455750] mt-1">
             {isPremium
               ? 'Geração ampliada ativa · Respeitando suas alergias, despensa e preferências.'
-              : isBasic
-                ? `Você já utilizou ${weeklyUsed} das suas ${config.freeWeeklyRecipes} receitas desta semana no plano Básico (${remainingBasicWeekly} restante(s)).`
-                : 'Respeitando sua despensa, alergias e preferências alimentares.'}
+              : `Você já utilizou ${weeklyUsed} das suas ${config.freeWeeklyRecipes} receitas desta semana no plano Básico (${remainingBasicWeekly} restante(s)).`}
           </p>
         </div>
-
-        {isFree && (
-          <div
-            className={`rounded-2xl border px-4 py-3 flex items-center justify-between gap-4 shrink-0 ${
-              freeRemaining === 0
-                ? 'bg-[#173D32] text-white border-[#173D32]'
-                : freeRemaining === 1
-                  ? 'bg-amber-50 text-amber-950 border-amber-200'
-                  : 'bg-white text-[#173D32] border-[#DCE4DF]'
-            }`}
-          >
-            <div>
-              <p className="text-sm font-bold leading-tight">{freeCounterLabel}</p>
-              <div className="flex items-center gap-1.5 mt-1.5" aria-hidden="true">
-                {Array.from({ length: FREE_PLAN_MAX_RECIPES }).map((_, idx) => {
-                  const usedDot = idx < freeUsed;
-                  return (
-                    <span
-                      key={idx}
-                      className={`h-1.5 w-6 rounded-full ${
-                        freeRemaining === 0
-                          ? 'bg-white/30'
-                          : usedDot
-                            ? 'bg-[#DCE4DF]'
-                            : 'bg-[#173D32]'
-                      }`}
-                    />
-                  );
-                })}
-                <span
-                  className={`text-[11px] font-mono tabular-nums ml-1 ${
-                    freeRemaining === 0 ? 'text-[#C3F28B]' : 'text-[#52635B]'
-                  }`}
-                >
-                  {Math.min(freeUsed, FREE_PLAN_MAX_RECIPES)}/{FREE_PLAN_MAX_RECIPES} usadas
-                </span>
-              </div>
-            </div>
-            {freeRemaining === 0 && (
-              <button
-                type="button"
-                onClick={onOpenFreeLimit}
-                className="px-3.5 py-2 rounded-xl bg-[#C3F28B] text-[#173D32] text-xs font-bold hover:bg-[#B1E872] whitespace-nowrap"
-              >
-                Ver planos
-              </button>
-            )}
-          </div>
-        )}
       </div>
 
       {/* Email Verification Notice (non-blocking, right on Chef screen) */}
@@ -440,7 +355,7 @@ export function ChefAiModule({
             </div>
             <div className="space-y-1">
               <p className="font-display text-base font-bold text-[#111B17] leading-snug">
-                Enviamos um link para seu e-mail. Confirme para liberar suas 3 receitas grátis
+                Enviamos um link para seu e-mail. Confirme para liberar o Chef NUTRIX
               </p>
               {userEmail && (
                 <p className="text-xs text-[#455750]">

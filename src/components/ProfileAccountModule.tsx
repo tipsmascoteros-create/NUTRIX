@@ -18,7 +18,6 @@ import {
 } from '../lib/nutrixService.ts';
 import {
   ACTIVITY_LEVELS,
-  FREE_PLAN_MAX_RECIPES,
   NUTRITION_GOALS,
   type BiologicalSex,
   type UserProfile,
@@ -178,18 +177,16 @@ export function ProfileAccountModule({
                 ? 'NUTRIX Premium (R$ 37,00/mês)'
                 : profile.plan === 'basic'
                   ? 'NUTRIX Básico (R$ 19,00/mês)'
-                  : 'NUTRIX Plano Grátis (3 receitas grátis)'}
+                  : 'Plano pendente de ativação'}
             </h2>
             <p className="text-xs text-[#52635B]">
-              {profile.plan === 'free'
-                ? `${Math.max(0, FREE_PLAN_MAX_RECIPES - (profile.freeRecipesUsed ?? 0))} de ${FREE_PLAN_MAX_RECIPES} receitas grátis restantes · Conta: ${profile.email}`
-                : `Status: ${
-                    profile.subscriptionStatus === 'active'
-                      ? profile.subscriptionProvider === 'hotmart'
-                        ? 'Assinatura ativa via Hotmart'
-                        : 'Assinatura ativa'
-                      : 'Assinatura pendente de confirmação'
-                  } · Conta: ${profile.email}`}
+              {`Status: ${
+                profile.subscriptionStatus === 'active'
+                  ? profile.subscriptionProvider === 'hotmart'
+                    ? 'Assinatura ativa via Hotmart'
+                    : 'Assinatura ativa'
+                  : 'Assinatura pendente de confirmação'
+              } · Conta: ${profile.email}`}
             </p>
           </div>
 

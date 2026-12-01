@@ -22,7 +22,7 @@ import type { UserProfile } from '../types/nutrix.ts';
 export type LockedFeatureKey = 'photo' | 'planner' | 'economy';
 
 export interface UpgradeModalRequest {
-  mode: 'plans' | 'free_limit' | 'feature_lock';
+  mode: 'plans' | 'feature_lock';
   reason?: string;
   featureKey?: LockedFeatureKey;
   initialPlan?: CheckoutPlan;
@@ -117,7 +117,6 @@ export function UpgradeModal({
 
   if (!request) return null;
 
-  const isFreeLimit = request.mode === 'free_limit';
   const featureInfo =
     request.mode === 'feature_lock' && request.featureKey
       ? FEATURE_LOCK_COPY[request.featureKey]
@@ -211,7 +210,7 @@ export function UpgradeModal({
                   onClick={onClose}
                   className="w-full sm:w-auto px-5 py-3 rounded-xl border border-[#DCE4DF] text-sm font-medium text-[#455750] hover:bg-[#F5F7F5]"
                 >
-                  Continuar no plano grátis
+                  Continuar no plano Básico
                 </button>
                 <button
                   type="button"
@@ -225,7 +224,7 @@ export function UpgradeModal({
             </div>
           </div>
         ) : (
-          /* Plans Comparison View (used for free_limit, plans, and after clicking "Ver planos") */
+          /* Plans Comparison View */
           <div>
             <div className="bg-[#173D32] text-white p-6 sm:p-7 relative">
               <button
@@ -237,30 +236,19 @@ export function UpgradeModal({
                 <X className="w-5 h-5" />
               </button>
 
-              {isFreeLimit ? (
-                <div className="pr-8">
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-balance">
-                    Você usou suas 3 receitas grátis 🎉
-                  </h2>
-                  <p className="text-sm sm:text-base text-white/90 mt-2 leading-relaxed">
-                    Continue cozinhando com o que tem em casa por menos de R$&nbsp;0,65 por dia.
-                  </p>
-                </div>
-              ) : (
-                <div className="pr-8">
-                  <p className="text-xs font-medium text-[#C3F28B] mb-1">
-                    Escolha seu plano · Cancele quando quiser
-                  </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-balance">
-                    {featureInfo
-                      ? `Desbloqueie ${featureInfo.title} e muito mais`
-                      : 'Desbloqueie todo o potencial do NUTRIX'}
-                  </h2>
-                  {request.reason && (
-                    <p className="text-sm text-white/85 mt-2 leading-relaxed">{request.reason}</p>
-                  )}
-                </div>
-              )}
+              <div className="pr-8">
+                <p className="text-xs font-medium text-[#C3F28B] mb-1">
+                  Escolha seu plano · Cancele quando quiser
+                </p>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-balance">
+                  {featureInfo
+                    ? `Desbloqueie ${featureInfo.title} e muito mais`
+                    : 'Desbloqueie todo o potencial do NUTRIX'}
+                </h2>
+                {request.reason && (
+                  <p className="text-sm text-white/85 mt-2 leading-relaxed">{request.reason}</p>
+                )}
+              </div>
             </div>
 
             <div className="p-5 sm:p-7 space-y-5">
@@ -303,19 +291,17 @@ export function UpgradeModal({
                       <span>Assinar Básico · R$ {basicPriceBrl}/mês</span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-75" />
                     </a>
-                    {!isFreeLimit && (
-                      <p className="text-[11px] text-[#455750] text-center leading-snug">
-                        🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
-                      </p>
-                    )}
+                    <p className="text-[11px] text-[#455750] text-center leading-snug">
+                      🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
+                    </p>
                   </div>
                 </div>
 
-                {/* PREMIUM CARD (Highlighted as Mais escolhido) */}
+                {/* PREMIUM CARD */}
                 <div className="border-2 border-[#173D32] rounded-2xl p-5 sm:p-6 bg-[#173D32] text-white flex flex-col justify-between relative">
                   <div>
                     <div className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#C3F28B] text-[#173D32] text-[11px] font-bold mb-2">
-                      Mais escolhido
+                      Recomendado
                     </div>
                     <h3 className="font-display text-xl font-bold">NUTRIX Premium</h3>
                     <div className="mt-2.5 flex items-baseline gap-1.5">
@@ -347,20 +333,12 @@ export function UpgradeModal({
                       <span>Assinar Premium · R$ {priceBrl}/mês</span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                     </a>
-                    {!isFreeLimit && (
-                      <p className="text-[11px] text-white/80 text-center leading-snug">
-                        🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
-                      </p>
-                    )}
+                    <p className="text-[11px] text-white/80 text-center leading-snug">
+                      🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
+                    </p>
                   </div>
                 </div>
               </div>
-
-              {isFreeLimit && (
-                <p className="text-xs text-[#173D32] font-medium text-center leading-snug">
-                  🛡️ Garantia Geladeira Inteligente: 7 dias para testar sem risco
-                </p>
-              )}
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-3 border-t border-[#E5ECE8] text-xs text-[#52635B]">
                 <div className="flex items-center gap-2">
@@ -370,11 +348,6 @@ export function UpgradeModal({
                     <strong className="text-[#111B17]">{profile?.email}</strong>.
                   </span>
                 </div>
-                {isFreeLimit && (
-                  <span className="text-[#173D32] font-medium">
-                    Suas receitas já geradas continuam salvas no histórico.
-                  </span>
-                )}
               </div>
             </div>
           </div>

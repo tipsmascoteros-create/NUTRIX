@@ -305,7 +305,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
       status === 'active' ? 'hotmart' : 'none',
     );
     const label =
-      plan === 'premium' ? 'PREMIUM' : plan === 'basic' ? 'BÁSICO' : 'GRÁTIS';
+      plan === 'premium' ? 'PREMIUM' : plan === 'basic' ? 'BÁSICO' : 'SEM PLANO';
     setFeedback(`Conta ${user.email} atualizada: ${label} (${status}).`);
     await loadData();
   };
@@ -351,7 +351,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
             {stats.totalUsers}
           </p>
           <p className="text-[11px] text-[#52635B] mt-0.5 tabular-nums">
-            Grátis: {stats.freeUsers} · Básico: {stats.basicUsers} · Premium: {stats.premiumUsers}
+            Sem plano: {stats.freeUsers} · Básico: {stats.basicUsers} · Premium: {stats.premiumUsers}
           </p>
         </div>
 
@@ -846,7 +846,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
                     ? 'PREMIUM'
                     : effectivePlan === 'basic'
                       ? 'BÁSICO'
-                      : 'GRÁTIS';
+                      : 'SEM PLANO';
                 return (
                   <tr key={u.uid} className="hover:bg-[#F5F7F5]/50">
                     <td className="py-3 px-4">
@@ -858,9 +858,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
                     </td>
                     <td className="py-3 px-4 text-[#52635B]">{u.subscriptionStatus}</td>
                     <td className="py-3 px-4 text-right font-mono tabular-nums">
-                      {effectivePlan === 'free'
-                        ? `${u.freeRecipesUsed ?? 0}/3 grátis`
-                        : u.weeklyRecipesCount}
+                      {effectivePlan === 'free' ? '—' : u.weeklyRecipesCount}
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
@@ -884,7 +882,7 @@ export function AdminPanel({ config, onConfigUpdated }: AdminPanelProps) {
                             onClick={() => void handleSetUserSubscription(u, 'free', 'canceled')}
                             className="px-2.5 py-1 rounded-lg border border-red-200 text-red-700 font-medium hover:bg-red-50"
                           >
-                            Voltar p/ Grátis
+                            Revogar plano
                           </button>
                         )}
                       </div>

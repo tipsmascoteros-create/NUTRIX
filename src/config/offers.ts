@@ -1,5 +1,5 @@
-// TODO: Substituir pela URL real de checkout da oferta "NUTRIX 30 Dias" na Hotmart (ex: https://pay.hotmart.com/SEU_CODIGO?off=SEU_OFF)
-export const CHECKOUT_30DIAS_URL = 'https://pay.hotmart.com/';
+export const CHECKOUT_30DIAS_URL =
+  'https://pay.hotmart.com/H108637126O?off=w9g28xmz&checkoutMode=10';
 
 export const PRICE_30DIAS_BRL = 19.9;
 

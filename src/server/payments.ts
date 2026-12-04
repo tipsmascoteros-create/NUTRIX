@@ -13,11 +13,16 @@ import { sendMetaPurchase, type MetaCapiResult } from './metaCapi.js';
 
 const BASIC_PRICE_BRL = 19;
 const PREMIUM_PRICE_BRL = 37;
+const HOTMART_PRODUCT_ID = '9056338';
 const HOTMART_OFFER_BASIC_MONTHLY = '726sm43a';
 const HOTMART_OFFER_PREMIUM_MONTHLY = 'cq053m7c';
 const HOTMART_OFFER_BASIC_ANNUAL = 'nbed4pv0';
 const HOTMART_OFFER_PREMIUM_ANNUAL = 'm1cm6jxg';
+const DEFAULT_HOTMART_OFFER_30DIAS_CODE = 'w9g28xmz';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+export const HOTMART_OFFER_30DIAS_CODE =
+  (process.env.HOTMART_OFFER_30DIAS_CODE || DEFAULT_HOTMART_OFFER_30DIAS_CODE).trim().toLowerCase();
 
 export type HotmartBillingCycle = 'monthly' | 'annual' | 'one_time';
 
@@ -357,8 +362,63 @@ function resolveBillingCycleFromHotmartOffer(
   return priceValue >= 100 ? 'annual' : 'monthly';
 }
 
-function getHotmart30DiasProductId(): string {
-  return (process.env.HOTMART_PRODUCT_30DIAS_ID || '').trim();
+function getHotmart30DiasOfferCode(): string {
+  return (process.env.HOTMART_OFFER_30DIAS_CODE || DEFAULT_HOTMART_OFFER_30DIAS_CODE)
+    .trim()
+    .toLowerCase();
+}
+
+function hasOferta30DiasTracking(candidates: unknown[]): boolean {
+  for (const candidate of candidates) {
+    if (candidate === null || candidate === undefined) continue;
+    const raw = String(candidate).trim();
+    if (!raw) continue;
+    let decoded = raw;
+    try {
+      decoded = decodeURIComponent(raw);
+    } catch {
+      decoded = raw;
+    }
+    const lower = decoded.toLowerCase();
+    if (
+      lower === '30dias' ||
+      /(?:^|[?&|;,\s])oferta\s*=\s*30dias(?:$|[&|;,\s])/i.test(lower) ||
+      lower.includes('oferta=30dias')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function is30DiasOfferMatch(params: {
+  offerCodes?: unknown[];
+  planNames?: unknown[];
+  trackingValues?: unknown[];
+}): boolean {
+  const targetOfferCode = getHotmart30DiasOfferCode();
+
+  for (const codeCandidate of params.offerCodes || []) {
+    if (codeCandidate === null || codeCandidate === undefined) continue;
+    const clean = String(codeCandidate).trim().toLowerCase();
+    if (clean && clean === targetOfferCode) {
+      return true;
+    }
+  }
+
+  for (const nameCandidate of params.planNames || []) {
+    if (nameCandidate === null || nameCandidate === undefined) continue;
+    const normalized = normalizeHotmartText(String(nameCandidate));
+    if (normalized.includes('30 dias')) {
+      return true;
+    }
+  }
+
+  if (hasOferta30DiasTracking(params.trackingValues || [])) {
+    return true;
+  }
+
+  return false;
 }
 
 function parseHotmartDateMs(raw: unknown): number | null {
@@ -442,7 +502,6 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
   const payload = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
   const event = String(payload.event || '').trim().toUpperCase();
   const data = (payload.data && typeof payload.data === 'object' ? payload.data : {}) as Record<string, unknown>;
-  const product = (data.product && typeof data.product === 'object' ? data.product : {}) as Record<string, unknown>;
   const buyer = (data.buyer && typeof data.buyer === 'object' ? data.buyer : {}) as Record<string, unknown>;
   const subscriber = (data.subscriber && typeof data.subscriber === 'object' ? data.subscriber : {}) as Record<string, unknown>;
   const subscriberPhone = (
@@ -450,9 +509,12 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
   ) as Record<string, unknown>;
   const purchase = (data.purchase && typeof data.purchase === 'object' ? data.purchase : {}) as Record<string, unknown>;
   const offer = (purchase.offer && typeof purchase.offer === 'object' ? purchase.offer : {}) as Record<string, unknown>;
+  const origin = (purchase.origin && typeof purchase.origin === 'object' ? purchase.origin : {}) as Record<string, unknown>;
+  const tracking = (purchase.tracking && typeof purchase.tracking === 'object' ? purchase.tracking : {}) as Record<string, unknown>;
   const price = (purchase.price && typeof purchase.price === 'object' ? purchase.price : {}) as Record<string, unknown>;
   const subscription = (data.subscription && typeof data.subscription === 'object' ? data.subscription : {}) as Record<string, unknown>;
   const subPlan = (subscription.plan && typeof subscription.plan === 'object' ? subscription.plan : {}) as Record<string, unknown>;
+  const subPlanOffer = (subPlan.offer && typeof subPlan.offer === 'object' ? subPlan.offer : {}) as Record<string, unknown>;
 
   const rawEmail = String(buyer.email || subscriber.email || payload.email || '').trim().toLowerCase().slice(0, 254);
   if (!rawEmail || !rawEmail.includes('@')) {
@@ -474,22 +536,55 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
     .trim()
     .slice(0, 32);
   const buyerPhoneCode = String(buyer.checkout_phone_code || buyer.phone_code || '').trim().slice(0, 8);
-  const offerCode = String(offer.code || subPlan.offer_code || payload.off || '').trim().slice(0, 40);
+  const offerCode = String(
+    offer.code ||
+      subPlan.offer_code ||
+      subPlanOffer.code ||
+      (typeof subPlan.offer === 'string' ? subPlan.offer : '') ||
+      payload.off ||
+      '',
+  )
+    .trim()
+    .slice(0, 40);
   const planName = String(subPlan.name || offer.name || '').trim().slice(0, 80);
   const priceValue = Number(price.value || 0);
   const currencyValue = String(price.currency_value || 'BRL').trim().toUpperCase().slice(0, 10) || 'BRL';
   const transaction = String(purchase.transaction || subscription.subscriber_code || payload.transaction || '').trim().slice(0, 80);
 
-  const product30DiasId = getHotmart30DiasProductId();
-  const webhookProductId = String(product.id ?? payload.prod ?? '').trim();
-  const is30DiasProduct = Boolean(
-    product30DiasId && webhookProductId && webhookProductId === product30DiasId,
-  );
+  const is30DiasOffer = is30DiasOfferMatch({
+    offerCodes: [
+      offer.code,
+      subPlan.offer_code,
+      subPlanOffer.code,
+      typeof subPlan.offer === 'string' ? subPlan.offer : '',
+      payload.off,
+    ],
+    planNames: [subPlan.name, offer.name, subscription.plan_name],
+    trackingValues: [
+      origin.sck,
+      origin.src,
+      origin.xcod,
+      tracking.source,
+      tracking.source_sck,
+      tracking.external_code,
+      payload.sck,
+      payload.src,
+      payload.xcod,
+      payload.oferta,
+      data.oferta,
+    ],
+  });
 
   const activateEvents = new Set(['PURCHASE_APPROVED', 'PURCHASE_COMPLETE', 'SWITCH_PLAN']);
   const refundEvents = new Set(['PURCHASE_REFUNDED', 'PURCHASE_CHARGEBACK']);
   const cancelEvents = new Set([
     'SUBSCRIPTION_CANCELLATION',
+    'PURCHASE_CANCELED',
+    'PURCHASE_EXPIRED',
+    'PURCHASE_DELAYED',
+    'PURCHASE_PROTEST',
+  ]);
+  const revoke30DiasEvents = new Set([
     'PURCHASE_CANCELED',
     'PURCHASE_EXPIRED',
     'PURCHASE_DELAYED',
@@ -503,18 +598,19 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
   let nextStatus: EntitlementStatus | null = null;
   let action: 'activated' | 'revoked' | 'ignored' = 'ignored';
 
-  if (is30DiasProduct) {
+  if (is30DiasOffer) {
     if (event === 'PURCHASE_APPROVED' || event === 'PURCHASE_COMPLETE') {
       nextStatus = 'active';
       action = 'activated';
     } else if (refundEvents.has(event)) {
       nextStatus = 'refunded';
       action = 'revoked';
-    } else if (cancelEvents.has(event)) {
+    } else if (revoke30DiasEvents.has(event)) {
       nextStatus = 'canceled';
       action = 'revoked';
     }
 
+    // Note: SUBSCRIPTION_CANCELLATION on the 1-charge 30-day plan does NOT cut off the paid 30-day window.
     if (!nextStatus) {
       return { processed: true, action: 'ignored', capi: 'skipped' };
     }
@@ -533,13 +629,13 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
       status: nextStatus,
       accessType: '30dias',
       expiresAt: expiresAtIso,
-      offerCode: offerCode || existing?.offerCode || '',
+      offerCode: offerCode || getHotmart30DiasOfferCode(),
       transaction: transaction || existing?.transaction || '',
       lastEvent: event,
       updatedAt: new Date().toISOString(),
     };
 
-    // Active subscriptions always have priority over 30-day one-time passes
+    // Active recurring subscriptions always have priority over 30-day passes
     if (!existingIsActiveSubscription) {
       hotmartEntitlements.set(rawEmail, passRecord);
       persistHotmartStore();
@@ -564,8 +660,8 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
           phoneCode: buyerPhoneCode,
           transaction: passRecord.transaction,
           approvedDate: purchase.approved_date ?? purchase.order_date ?? payload.creation_date,
-          priceValue,
-          currency: currencyValue,
+          priceValue: priceValue > 0 ? priceValue : 19.9,
+          currency: currencyValue || 'BRL',
           plan: 'basic',
           billingCycle: 'one_time',
           contentName: 'NUTRIX 30 Dias',
@@ -707,6 +803,21 @@ async function getHotmartApiAccessToken(): Promise<string | null> {
   }
 }
 
+interface HotmartSubscriptionItem {
+  status?: string;
+  accession_date?: number | string;
+  date_created?: number | string;
+  date_next_charge?: number | string;
+  subscriber?: { name?: string; email?: string; code?: string };
+  plan?: {
+    name?: string;
+    offer_code?: string;
+    offer?: string | { code?: string; name?: string };
+  };
+  price?: { value?: number };
+  tracking?: { source?: string; source_sck?: string; external_code?: string };
+}
+
 interface HotmartSalesHistoryItem {
   product?: { id?: number | string; name?: string };
   buyer?: { name?: string; email?: string };
@@ -715,14 +826,33 @@ interface HotmartSalesHistoryItem {
     status?: string;
     approved_date?: number | string;
     order_date?: number | string;
-    offer?: { code?: string };
+    offer?: { code?: string; name?: string };
+    tracking?: { source?: string; source_sck?: string; external_code?: string };
+    origin?: { sck?: string; src?: string; xcod?: string };
   };
+}
+
+function isSubscription30Dias(sub: HotmartSubscriptionItem): boolean {
+  const offerObj =
+    sub.plan?.offer && typeof sub.plan.offer === 'object' ? sub.plan.offer : undefined;
+  return is30DiasOfferMatch({
+    offerCodes: [
+      sub.plan?.offer_code,
+      typeof sub.plan?.offer === 'string' ? sub.plan.offer : undefined,
+      offerObj?.code,
+    ],
+    planNames: [sub.plan?.name, offerObj?.name],
+    trackingValues: [
+      sub.tracking?.source,
+      sub.tracking?.source_sck,
+      sub.tracking?.external_code,
+    ],
+  });
 }
 
 async function lookupHotmart30DiasSaleViaApi(
   email: string,
   accessToken: string,
-  product30DiasId: string,
 ): Promise<ServerEntitlementResponse | null> {
   try {
     const statuses = ['APPROVED', 'COMPLETE'] as const;
@@ -730,7 +860,7 @@ async function lookupHotmart30DiasSaleViaApi(
       statuses.map(async (txStatus) => {
         const url = new URL('https://developers.hotmart.com/payments/api/v1/sales/history');
         url.searchParams.set('buyer_email', email);
-        url.searchParams.set('product_id', product30DiasId);
+        url.searchParams.set('product_id', HOTMART_PRODUCT_ID);
         url.searchParams.set('transaction_status', txStatus);
 
         const res = await fetch(url.toString(), {
@@ -758,11 +888,20 @@ async function lookupHotmart30DiasSaleViaApi(
       if (txStatus && txStatus !== 'APPROVED' && txStatus !== 'COMPLETE') {
         continue;
       }
-      const itemProductId =
-        item.product?.id !== undefined && item.product?.id !== null
-          ? String(item.product.id).trim()
-          : '';
-      if (itemProductId && itemProductId !== product30DiasId) {
+
+      const matches30Dias = is30DiasOfferMatch({
+        offerCodes: [item.purchase?.offer?.code],
+        planNames: [item.purchase?.offer?.name],
+        trackingValues: [
+          item.purchase?.origin?.sck,
+          item.purchase?.origin?.src,
+          item.purchase?.origin?.xcod,
+          item.purchase?.tracking?.source,
+          item.purchase?.tracking?.source_sck,
+          item.purchase?.tracking?.external_code,
+        ],
+      });
+      if (!matches30Dias) {
         continue;
       }
 
@@ -776,7 +915,7 @@ async function lookupHotmart30DiasSaleViaApi(
           purchaseMs,
           transaction: String(item.purchase?.transaction || '').slice(0, 80),
           buyerName: String(item.buyer?.name || '').slice(0, 120),
-          offerCode: String(item.purchase?.offer?.code || '').slice(0, 40),
+          offerCode: String(item.purchase?.offer?.code || getHotmart30DiasOfferCode()).slice(0, 40),
         };
       }
     }
@@ -853,7 +992,7 @@ export async function lookupHotmartEntitlementForEmail(
   const cached = hotmartEntitlements.get(normalized);
   const cachedAccessType: AccessType = cached?.accessType === '30dias' ? '30dias' : 'assinatura';
 
-  // 1. Active subscription in cache always has top priority
+  // 1. Active recurring subscription in cache always has top priority
   if (cached && cachedAccessType === 'assinatura' && cached.status === 'active') {
     const normalizedPlan: PlanType = cached.plan === 'premium' ? 'premium' : 'basic';
     return {
@@ -869,11 +1008,15 @@ export async function lookupHotmartEntitlementForEmail(
     };
   }
 
-  // 2. Optional live check via official Hotmart Developers API (Subscriptions first — subscription has priority!)
+  // 2. Live check via official Hotmart Developers Subscriptions API
+  // Query without status filter so single-charge 30-day plans that transition to INACTIVE/ENDED are still visible,
+  // while active recurring subscriptions (Básico/Premium) ALWAYS take priority.
   const accessToken = await getHotmartApiAccessToken();
+  let expired30DiasFromSub: ServerEntitlementResponse | null = null;
+
   if (accessToken) {
     try {
-      const apiUrl = `https://developers.hotmart.com/payments/api/v1/subscriptions?subscriber_email=${encodeURIComponent(normalized)}&status=ACTIVE`;
+      const apiUrl = `https://developers.hotmart.com/payments/api/v1/subscriptions?subscriber_email=${encodeURIComponent(normalized)}`;
       const res = await fetch(apiUrl, {
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -881,21 +1024,29 @@ export async function lookupHotmartEntitlementForEmail(
         },
       });
       if (res.ok) {
-        const json = (await res.json()) as {
-          items?: Array<{
-            status?: string;
-            subscriber?: { name?: string; email?: string; code?: string };
-            plan?: { name?: string; offer_code?: string };
-            price?: { value?: number };
-          }>;
-        };
-        const activeSub = (json.items || []).find(
-          (item) => String(item.status || '').toUpperCase() === 'ACTIVE',
+        const json = (await res.json()) as { items?: HotmartSubscriptionItem[] };
+        const items = Array.isArray(json.items) ? json.items : [];
+
+        // 2a. Priority: any ACTIVE recurring subscription (NEVER the 30-day plan)
+        const activeRecurringSub = items.find(
+          (item) =>
+            String(item.status || '').toUpperCase() === 'ACTIVE' && !isSubscription30Dias(item),
         );
-        if (activeSub) {
-          const offerCode = String(activeSub.plan?.offer_code || '');
-          const planName = String(activeSub.plan?.name || '');
-          const priceValue = Number(activeSub.price?.value || 0);
+        if (activeRecurringSub) {
+          const offerObj =
+            activeRecurringSub.plan?.offer && typeof activeRecurringSub.plan.offer === 'object'
+              ? activeRecurringSub.plan.offer
+              : undefined;
+          const offerCode = String(
+            activeRecurringSub.plan?.offer_code ||
+              offerObj?.code ||
+              (typeof activeRecurringSub.plan?.offer === 'string'
+                ? activeRecurringSub.plan.offer
+                : '') ||
+              '',
+          );
+          const planName = String(activeRecurringSub.plan?.name || '');
+          const priceValue = Number(activeRecurringSub.price?.value || 0);
           const resolvedPlan = resolvePlanFromHotmartOffer(offerCode, planName, priceValue);
           const resolvedBillingCycle = resolveBillingCycleFromHotmartOffer(
             offerCode,
@@ -904,14 +1055,14 @@ export async function lookupHotmartEntitlementForEmail(
           );
           const record: HotmartEntitlementRecord = {
             email: normalized,
-            buyerName: String(activeSub.subscriber?.name || '').slice(0, 120),
+            buyerName: String(activeRecurringSub.subscriber?.name || '').slice(0, 120),
             plan: resolvedPlan,
             billingCycle: resolvedBillingCycle,
             status: 'active',
             accessType: 'assinatura',
             expiresAt: null,
             offerCode: offerCode.slice(0, 40),
-            transaction: String(activeSub.subscriber?.code || '').slice(0, 80),
+            transaction: String(activeRecurringSub.subscriber?.code || '').slice(0, 80),
             lastEvent: 'HOTMART_API_ACTIVE',
             updatedAt: new Date().toISOString(),
           };
@@ -929,13 +1080,85 @@ export async function lookupHotmartEntitlementForEmail(
             updatedAt: record.updatedAt,
           };
         }
+
+        // 2b. Check 30-day single-charge subscriptions (even if status became INACTIVE/ENDED after the single charge)
+        const allowed30DiasSubStatuses = new Set(['ACTIVE', 'INACTIVE', 'ENDED', 'COMPLETED']);
+        let best30DiasSub: {
+          startMs: number;
+          sub: HotmartSubscriptionItem;
+        } | null = null;
+
+        for (const item of items) {
+          if (!isSubscription30Dias(item)) continue;
+          const subStatus = String(item.status || '').trim().toUpperCase();
+          if (subStatus && !allowed30DiasSubStatuses.has(subStatus)) continue;
+
+          const startMs = parseHotmartDateMs(item.accession_date ?? item.date_created);
+          if (!startMs) continue;
+
+          if (!best30DiasSub || startMs > best30DiasSub.startMs) {
+            best30DiasSub = { startMs, sub: item };
+          }
+        }
+
+        if (best30DiasSub) {
+          const wasRefundedInCache =
+            cached && cachedAccessType === '30dias' && cached.status === 'refunded';
+          const expiresAtMs = best30DiasSub.startMs + THIRTY_DAYS_MS;
+          const expiresAtIso = new Date(expiresAtMs).toISOString();
+          const nowIso = new Date().toISOString();
+          const subCode = String(best30DiasSub.sub.subscriber?.code || '').slice(0, 80);
+
+          if (!wasRefundedInCache && expiresAtMs > Date.now()) {
+            const record: HotmartEntitlementRecord = {
+              email: normalized,
+              buyerName: String(best30DiasSub.sub.subscriber?.name || '').slice(0, 120),
+              plan: 'basic',
+              billingCycle: 'one_time',
+              status: 'active',
+              accessType: '30dias',
+              expiresAt: expiresAtIso,
+              offerCode: getHotmart30DiasOfferCode(),
+              transaction: subCode,
+              lastEvent: 'HOTMART_SUB_API_30DIAS',
+              updatedAt: nowIso,
+            };
+            hotmartEntitlements.set(normalized, record);
+            persistHotmartStore();
+            return {
+              active: true,
+              plan: 'basic',
+              status: 'active',
+              provider: 'hotmart',
+              accessType: '30dias',
+              expiresAt: expiresAtIso,
+              transaction: subCode,
+              source: 'hotmart_api',
+              updatedAt: nowIso,
+            };
+          }
+
+          if (!wasRefundedInCache) {
+            expired30DiasFromSub = {
+              active: false,
+              plan: null,
+              status: 'expired',
+              provider: 'hotmart',
+              accessType: '30dias',
+              expiresAt: expiresAtIso,
+              transaction: subCode,
+              source: 'hotmart_api',
+              updatedAt: nowIso,
+            };
+          }
+        }
       }
     } catch (err) {
       console.warn('Hotmart live subscription check failed:', err);
     }
   }
 
-  // 3. Active 30-day one-time purchase cached from webhook
+  // 3. Active 30-day pass cached from webhook
   if (cached && cachedAccessType === '30dias' && cached.status === 'active' && cached.expiresAt) {
     const expiresMs = Date.parse(cached.expiresAt);
     if (Number.isFinite(expiresMs) && expiresMs > Date.now()) {
@@ -953,17 +1176,16 @@ export async function lookupHotmartEntitlementForEmail(
     }
   }
 
-  // 4. Optional live check for NUTRIX 30 Dias one-time purchase via Hotmart Sales History API
-  const product30DiasId = getHotmart30DiasProductId();
-  if (product30DiasId && accessToken) {
-    const sale30Dias = await lookupHotmart30DiasSaleViaApi(
-      normalized,
-      accessToken,
-      product30DiasId,
-    );
+  // 4. Fallback via Hotmart Sales History API (product_id 9056338, APPROVED/COMPLETE, filtered by offer w9g28xmz)
+  if (accessToken) {
+    const sale30Dias = await lookupHotmart30DiasSaleViaApi(normalized, accessToken);
     if (sale30Dias) {
       return sale30Dias;
     }
+  }
+
+  if (expired30DiasFromSub) {
+    return expired30DiasFromSub;
   }
 
   // 5. Non-active or expired cached entitlement fallback

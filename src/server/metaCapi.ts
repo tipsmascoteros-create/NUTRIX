@@ -14,7 +14,8 @@ export interface MetaPurchaseInput {
   priceValue: number;
   currency?: string;
   plan: 'basic' | 'premium';
-  billingCycle: 'monthly' | 'annual';
+  billingCycle: 'monthly' | 'annual' | 'one_time';
+  contentName?: string;
   offerCode?: string;
   isTestEvent?: boolean;
 }
@@ -191,7 +192,9 @@ export async function sendMetaPurchase(input: MetaPurchaseInput): Promise<MetaCa
           custom_data: {
             value: numericValue,
             currency,
-            content_name: input.plan === 'premium' ? 'NUTRIX Premium' : 'NUTRIX Básico',
+            content_name:
+              input.contentName ||
+              (input.plan === 'premium' ? 'NUTRIX Premium' : 'NUTRIX Básico'),
             content_ids: cleanOfferCode ? [cleanOfferCode] : [],
             content_type: 'product',
             billing_cycle: input.billingCycle,

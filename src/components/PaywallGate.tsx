@@ -10,6 +10,10 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
+  getCheckout30DiasUrl,
+  track30DiasInitiateCheckout,
+} from '../config/offers.ts';
+import {
   buildHotmartCheckoutUrl,
   trackPlanCheckoutClick,
   type BillingCycle,
@@ -23,6 +27,7 @@ interface PaywallGateProps {
   profile: UserProfile;
   userEmail: string;
   emailVerified: boolean;
+  expired30Dias?: boolean;
   waitingHotmartConfirmation: boolean;
   rechecking: boolean;
   statusMessage: string;
@@ -61,6 +66,7 @@ export function PaywallGate({
   profile,
   userEmail,
   emailVerified,
+  expired30Dias = false,
   waitingHotmartConfirmation,
   rechecking,
   statusMessage,
@@ -76,6 +82,10 @@ export function PaywallGate({
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const isAnnual = billingCycle === 'annual';
   const resolvedEmail = userEmail || profile.email;
+  const checkout30DiasHref = getCheckout30DiasUrl({
+    email: resolvedEmail,
+    name: profile.displayName,
+  });
 
   const handleCheckoutClick = (plan: CheckoutPlan) => {
     trackPlanCheckoutClick(plan, billingCycle);
@@ -84,6 +94,17 @@ export function PaywallGate({
       eventName: 'checkout_started',
       plan: profile.plan,
       metadata: `provider:hotmart;target:${plan};cycle:${billingCycle};source:paywall_gate`,
+      analyticsConsent: profile.analyticsConsent,
+    });
+  };
+
+  const handle30DiasCheckoutClick = () => {
+    track30DiasInitiateCheckout();
+    void logAnalyticsEvent({
+      userId: profile.uid,
+      eventName: 'checkout_started',
+      plan: profile.plan,
+      metadata: `provider:hotmart;target:30dias;cycle:one_time;source:${expired30Dias ? 'paywall_30dias_expired' : 'paywall_gate'}`,
       analyticsConsent: profile.analyticsConsent,
     });
   };
@@ -191,11 +212,12 @@ export function PaywallGate({
         {/* Heading */}
         <div className="text-center max-w-2xl mx-auto space-y-2.5">
           <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#111B17] leading-tight text-balance">
-            Ative seu plano para começar
+            {expired30Dias ? 'Seus 30 dias terminaram 💚' : 'Ative seu plano para começar'}
           </h1>
           <p className="text-sm sm:text-base text-[#455750] leading-relaxed">
-            Escolha seu plano abaixo para liberar o Chef NUTRIX, sua despensa inteligente e todas as
-            ferramentas da plataforma.
+            {expired30Dias
+              ? 'Continue organizando suas refeições e economizando no mercado.'
+              : 'Escolha seu plano abaixo para liberar o Chef NUTRIX, sua despensa inteligente e todas as ferramentas da plataforma.'}
           </p>
         </div>
 
@@ -230,6 +252,37 @@ export function PaywallGate({
           </button>
         </div>
 
+        {/* FIRST OPTION on normal PaywallGate: NUTRIX 30 Dias (one-time payment) */}
+        {!expired30Dias && (
+          <div className="rounded-2xl bg-[#0F3D2E] text-white border-2 border-[#0F3D2E] p-6 sm:p-8 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="space-y-2.5 max-w-2xl">
+              <p className="text-xs font-semibold text-[#B8E63C]">
+                Entrada rápida · Sem renovação automática · Pix ou cartão
+              </p>
+              <h2 className="font-display text-2xl sm:text-[1.7rem] font-bold text-white leading-snug">
+                NUTRIX 30 Dias — R$&nbsp;19,90 pagamento único
+              </h2>
+              <p className="text-sm text-white/85 leading-relaxed">
+                30 dias de acesso completo ao app NUTRIX, cardápio da semana, receitas com calorias,
+                macros e custo estimado, mais garantia de 7 dias.
+              </p>
+            </div>
+            <div className="shrink-0 w-full md:w-auto">
+              <a
+                href={checkout30DiasHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handle30DiasCheckoutClick}
+                className="w-full md:w-auto px-6 py-3.5 rounded-xl bg-[#B8E63C] text-[#0F3D2E] font-bold text-sm hover:bg-[#A6D62D] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <CreditCard className="w-4 h-4 shrink-0" />
+                <span>QUERO MEU CARDÁPIO DE 30 DIAS</span>
+                <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
+              </a>
+            </div>
+          </div>
+        )}
+
         {/* Billing Cycle Toggle */}
         <div className="flex justify-center pt-1">
           <div
@@ -261,7 +314,7 @@ export function PaywallGate({
             >
               <span>Anual</span>
               <span className="px-2 py-0.5 rounded-full bg-[#C3F28B] text-[#173D32] text-[10px] sm:text-[11px] font-bold leading-none">
-                2 meses grátis
+                2 meses inclusos
               </span>
             </button>
           </div>
@@ -410,6 +463,30 @@ export function PaywallGate({
             </div>
           </div>
         </div>
+
+        {/* Below Básico and Premium when 30-day pass expired: renewal option */}
+        {expired30Dias && (
+          <div className="rounded-2xl bg-white border border-[#C5D5CC] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <p className="font-display text-lg font-bold text-[#111B17]">
+                Mais 30 dias · R$&nbsp;19,90 pagamento único
+              </p>
+              <p className="text-xs sm:text-sm text-[#455750]">
+                Prefere renovar por mais 30 dias sem assinatura recorrente? Pix ou cartão.
+              </p>
+            </div>
+            <a
+              href={checkout30DiasHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={handle30DiasCheckoutClick}
+              className="px-5 py-3 rounded-xl bg-[#0F3D2E] text-[#B8E63C] font-bold text-xs sm:text-sm hover:bg-[#0B2E22] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <span>Mais 30 dias · R$&nbsp;19,90</span>
+              <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
+            </a>
+          </div>
+        )}
 
         {/* Security Note */}
         <div className="flex items-center justify-center gap-2 text-xs text-[#52635B] text-center pt-2">

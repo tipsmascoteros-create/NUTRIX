@@ -3,7 +3,8 @@ export type UserRole = 'user' | 'admin';
 export type BiologicalSex = 'female' | 'male' | 'unspecified';
 export type SubscriptionStatus = 'none' | 'active' | 'past_due' | 'canceled';
 export type SubscriptionProvider = 'none' | 'stripe' | 'mercadopago' | 'hotmart';
-export type EntitlementStatus = 'active' | 'canceled' | 'refunded';
+export type EntitlementStatus = 'active' | 'canceled' | 'refunded' | 'expired';
+export type AccessType = 'assinatura' | '30dias';
 
 export const FREE_PLAN_MAX_RECIPES = 3;
 export const FREE_PLAN_MAX_INGREDIENTS = 10;
@@ -34,6 +35,8 @@ export interface ServerEntitlementResponse {
   plan: PlanType | null;
   status: EntitlementStatus | 'none';
   provider: 'hotmart' | 'none';
+  accessType?: AccessType | null;
+  expiresAt?: string | null;
   transaction?: string;
   source?: 'webhook' | 'hotmart_api' | 'none';
   updatedAt?: string;

@@ -215,6 +215,8 @@ function NutrixWorkspace({
             plan: null,
             status: 'none',
             provider: 'none',
+            accessType: null,
+            expiresAt: null,
             source: 'none',
           }),
         ),
@@ -708,6 +710,11 @@ function NutrixWorkspace({
     );
   }
 
+  const isExpired30Dias =
+    serverEntitlement?.accessType === '30dias' &&
+    !serverEntitlement.active &&
+    serverEntitlement.status === 'expired';
+
   // Paid-only gate: signed-in users without an active paid subscription cannot access the workspace
   if (effectiveProfile.plan === 'free') {
     return (
@@ -716,6 +723,7 @@ function NutrixWorkspace({
           profile={effectiveProfile}
           userEmail={fbUser.email || effectiveProfile.email}
           emailVerified={emailVerified}
+          expired30Dias={isExpired30Dias}
           waitingHotmartConfirmation={waitingHotmartConfirmation}
           rechecking={entitlementRechecking}
           statusMessage={entitlementStatusMsg}
@@ -732,6 +740,25 @@ function NutrixWorkspace({
       </>
     );
   }
+
+  const isActive30DiasPass =
+    !isAdmin &&
+    profile?.subscriptionStatus !== 'active' &&
+    firestoreEntitlement?.status !== 'active' &&
+    serverEntitlement?.active === true &&
+    serverEntitlement?.accessType === '30dias' &&
+    Boolean(serverEntitlement.expiresAt);
+
+  const daysRemaining30Dias = (() => {
+    if (!isActive30DiasPass || !serverEntitlement?.expiresAt) return null;
+    const expiresMs = Date.parse(serverEntitlement.expiresAt);
+    if (!Number.isFinite(expiresMs)) return null;
+    const diffMs = expiresMs - Date.now();
+    if (diffMs <= 0) return null;
+    return Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+  })();
+
+  const show30DiasRenewalBanner = daysRemaining30Dias !== null && daysRemaining30Dias <= 5;
 
   const isBasicPlan = effectiveProfile.plan === 'basic';
 
@@ -877,6 +904,29 @@ function NutrixWorkspace({
         </header>
 
         <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 pb-24 lg:pb-10">
+          {show30DiasRenewalBanner && daysRemaining30Dias !== null && (
+            <div className="mb-4 rounded-xl bg-[#E7EFEA] border border-[#0F3D2E]/25 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <p className="text-xs sm:text-sm font-medium text-[#111B17] leading-snug">
+                Seu acesso termina em{' '}
+                <strong className="font-bold text-[#0F3D2E] tabular-nums">
+                  {daysRemaining30Dias} {daysRemaining30Dias === 1 ? 'dia' : 'dias'}
+                </strong>
+                . Continue com o NUTRIX a partir de R$&nbsp;15,83/mês.
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  openUpgrade(
+                    'Continue organizando suas refeições e economizando no mercado sem perder sua despensa e suas receitas.',
+                  )
+                }
+                className="px-4 py-2 rounded-lg bg-[#0F3D2E] text-[#B8E63C] text-xs font-bold hover:bg-[#0B2E22] transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
+              >
+                Ver planos
+              </button>
+            </div>
+          )}
+
           {!emailVerified && safeActiveTab !== 'chef' && (
             <div className="mb-5 rounded-2xl bg-[#E7EFEA] border border-[#173D32]/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-3">

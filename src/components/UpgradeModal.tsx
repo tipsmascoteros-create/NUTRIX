@@ -14,6 +14,7 @@ import {
 import {
   buildHotmartCheckoutUrl,
   trackPlanCheckoutClick,
+  type BillingCycle,
   type CheckoutPlan,
 } from '../lib/checkoutLinks.ts';
 import { logAnalyticsEvent } from '../lib/nutrixService.ts';
@@ -109,6 +110,8 @@ export function UpgradeModal({
   onClose,
 }: UpgradeModalProps) {
   const [showingPlans, setShowingPlans] = useState(false);
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
+  const isAnnual = billingCycle === 'annual';
 
   useEffect(() => {
     if (!request) return;
@@ -122,24 +125,32 @@ export function UpgradeModal({
       ? FEATURE_LOCK_COPY[request.featureKey]
       : null;
 
-  const basicCheckoutHref = buildHotmartCheckoutUrl('basic', {
-    email: profile?.email,
-    name: profile?.displayName,
-  });
+  const basicCheckoutHref = buildHotmartCheckoutUrl(
+    'basic',
+    {
+      email: profile?.email,
+      name: profile?.displayName,
+    },
+    billingCycle,
+  );
 
-  const premiumCheckoutHref = buildHotmartCheckoutUrl('premium', {
-    email: profile?.email,
-    name: profile?.displayName,
-  });
+  const premiumCheckoutHref = buildHotmartCheckoutUrl(
+    'premium',
+    {
+      email: profile?.email,
+      name: profile?.displayName,
+    },
+    billingCycle,
+  );
 
   const handleCheckoutClick = (plan: CheckoutPlan) => {
-    trackPlanCheckoutClick(plan);
+    trackPlanCheckoutClick(plan, billingCycle);
     if (profile) {
       void logAnalyticsEvent({
         userId: profile.uid,
         eventName: 'checkout_started',
         plan: profile.plan,
-        metadata: `provider:hotmart;target:${plan};mode:${request.mode};reason:${(request.reason || request.featureKey || 'upgrade_modal').slice(0, 120)}`,
+        metadata: `provider:hotmart;target:${plan};cycle:${billingCycle};mode:${request.mode};reason:${(request.reason || request.featureKey || 'upgrade_modal').slice(0, 120)}`,
         analyticsConsent: profile.analyticsConsent,
       });
     }
@@ -252,22 +263,75 @@ export function UpgradeModal({
             </div>
 
             <div className="p-5 sm:p-7 space-y-5">
+              {/* Billing Cycle Toggle */}
+              <div className="flex justify-center">
+                <div
+                  role="group"
+                  aria-label="Periodicidade da assinatura"
+                  className="inline-flex items-center p-1 rounded-full bg-[#E7EFEA] border border-[#C5D5CC]"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={!isAnnual}
+                    onClick={() => setBillingCycle('monthly')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors whitespace-nowrap ${
+                      !isAnnual
+                        ? 'bg-[#173D32] text-white'
+                        : 'text-[#3D5248] hover:text-[#111B17]'
+                    }`}
+                  >
+                    Mensal
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={isAnnual}
+                    onClick={() => setBillingCycle('annual')}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
+                      isAnnual
+                        ? 'bg-[#173D32] text-white'
+                        : 'text-[#3D5248] hover:text-[#111B17]'
+                    }`}
+                  >
+                    <span>Anual</span>
+                    <span className="px-2 py-0.5 rounded-full bg-[#C3F28B] text-[#173D32] text-[10px] font-bold leading-none">
+                      Economize 17%
+                    </span>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-stretch">
                 {/* BÁSICO CARD */}
                 <div className="border border-[#C5D5CC] rounded-2xl p-5 sm:p-6 bg-[#F5F7F5] flex flex-col justify-between">
                   <div>
                     <p className="text-xs font-medium text-[#455750]">
-                      Essencial · Menos de R$ 0,65/dia
+                      {isAnnual
+                        ? 'Essencial · Menos de R$ 0,53/dia'
+                        : 'Essencial · Menos de R$ 0,65/dia'}
                     </p>
                     <h3 className="font-display text-xl font-bold text-[#111B17] mt-1">
                       NUTRIX Básico
                     </h3>
-                    <div className="mt-3 flex items-baseline gap-1.5">
-                      <span className="font-display text-3xl font-bold tabular-nums text-[#111B17]">
-                        R$&nbsp;{basicPriceBrl},00
-                      </span>
-                      <span className="text-xs text-[#455750]">/ mês</span>
-                    </div>
+                    {isAnnual ? (
+                      <div className="mt-3 space-y-0.5">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="font-display text-3xl font-bold tabular-nums text-[#111B17]">
+                            R$&nbsp;190
+                          </span>
+                          <span className="text-xs text-[#455750]">/ ano</span>
+                        </div>
+                        <p className="text-xs font-semibold text-[#173D32]">
+                          equivale a R$&nbsp;15,83/mês · ou 6x de R$&nbsp;35,65
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="mt-3 flex items-baseline gap-1.5">
+                        <span className="font-display text-3xl font-bold tabular-nums text-[#111B17]">
+                          R$&nbsp;{basicPriceBrl},00
+                        </span>
+                        <span className="text-xs text-[#455750]">/ mês</span>
+                      </div>
+                    )}
 
                     <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-[#24342D]">
                       {BASIC_HIGHLIGHTS.map((item) => (
@@ -288,7 +352,11 @@ export function UpgradeModal({
                       className="w-full py-3 px-4 rounded-xl bg-white border border-[#173D32] text-[#173D32] font-bold text-sm hover:bg-[#173D32] hover:text-white transition-colors flex items-center justify-center gap-2"
                     >
                       <CreditCard className="w-4 h-4" />
-                      <span>Assinar Básico · R$ {basicPriceBrl}/mês</span>
+                      <span>
+                        {isAnnual
+                          ? 'Assinar Básico Anual · R$ 190/ano'
+                          : `Assinar Básico · R$ ${basicPriceBrl}/mês`}
+                      </span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-75" />
                     </a>
                     <p className="text-[11px] text-[#455750] text-center leading-snug">
@@ -304,12 +372,26 @@ export function UpgradeModal({
                       Recomendado
                     </div>
                     <h3 className="font-display text-xl font-bold">NUTRIX Premium</h3>
-                    <div className="mt-2.5 flex items-baseline gap-1.5">
-                      <span className="font-display text-3xl font-bold tabular-nums text-[#C3F28B]">
-                        R$&nbsp;{priceBrl},00
-                      </span>
-                      <span className="text-xs text-white/80">/ mês</span>
-                    </div>
+                    {isAnnual ? (
+                      <div className="mt-2.5 space-y-0.5">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="font-display text-3xl font-bold tabular-nums text-[#C3F28B]">
+                            R$&nbsp;370
+                          </span>
+                          <span className="text-xs text-white/80">/ ano</span>
+                        </div>
+                        <p className="text-xs font-semibold text-white">
+                          equivale a R$&nbsp;30,83/mês · ou 6x de R$&nbsp;69,41
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="mt-2.5 flex items-baseline gap-1.5">
+                        <span className="font-display text-3xl font-bold tabular-nums text-[#C3F28B]">
+                          R$&nbsp;{priceBrl},00
+                        </span>
+                        <span className="text-xs text-white/80">/ mês</span>
+                      </div>
+                    )}
 
                     <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-white/95">
                       {PREMIUM_HIGHLIGHTS.map((item) => (
@@ -330,7 +412,11 @@ export function UpgradeModal({
                       className="w-full py-3 px-4 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors flex items-center justify-center gap-2"
                     >
                       <CreditCard className="w-4 h-4" />
-                      <span>Assinar Premium · R$ {priceBrl}/mês</span>
+                      <span>
+                        {isAnnual
+                          ? 'Assinar Premium Anual · R$ 370/ano'
+                          : `Assinar Premium · R$ ${priceBrl}/mês`}
+                      </span>
                       <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                     </a>
                     <p className="text-[11px] text-white/80 text-center leading-snug">

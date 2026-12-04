@@ -302,6 +302,8 @@ export function createApiApp(): Express {
       plan: outcome.record?.plan || null,
       billingCycle: outcome.record?.billingCycle || null,
       status: outcome.record?.status || null,
+      accessType: outcome.record?.accessType || null,
+      expiresAt: outcome.record?.expiresAt || null,
       capi: outcome.capi,
     });
   });
@@ -317,6 +319,8 @@ export function createApiApp(): Express {
           plan: null,
           status: 'none',
           provider: 'none',
+          accessType: null,
+          expiresAt: null,
           source: 'none',
         });
         return;

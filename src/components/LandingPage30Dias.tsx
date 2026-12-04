@@ -20,7 +20,7 @@ import {
 import type { LegalTab } from './LegalModal.tsx';
 
 // Feature flags waiting for real visual/social-proof assets
-const SHOW_APP_SHOTS = false;
+const SHOW_APP_SHOTS = true;
 const SHOW_PDF_PRINT = false;
 const SHOW_TESTIMONIALS = false;
 const SUPPORT_EMAIL = '';

@@ -624,7 +624,7 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
     const passRecord: HotmartEntitlementRecord = {
       email: rawEmail,
       buyerName: buyerName || existing?.buyerName || '',
-      plan: 'basic',
+      plan: 'premium',
       billingCycle: 'one_time',
       status: nextStatus,
       accessType: '30dias',
@@ -662,7 +662,7 @@ export async function processHotmartWebhookEvent(body: unknown): Promise<{
           approvedDate: purchase.approved_date ?? purchase.order_date ?? payload.creation_date,
           priceValue: priceValue > 0 ? priceValue : 19.9,
           currency: currencyValue || 'BRL',
-          plan: 'basic',
+          plan: 'premium',
           billingCycle: 'one_time',
           contentName: 'NUTRIX 30 Dias',
           offerCode: passRecord.offerCode,
@@ -930,7 +930,7 @@ async function lookupHotmart30DiasSaleViaApi(
       const record: HotmartEntitlementRecord = {
         email,
         buyerName: bestSale.buyerName,
-        plan: 'basic',
+        plan: 'premium',
         billingCycle: 'one_time',
         status: 'active',
         accessType: '30dias',
@@ -945,7 +945,7 @@ async function lookupHotmart30DiasSaleViaApi(
 
       return {
         active: true,
-        plan: 'basic',
+        plan: 'premium',
         status: 'active',
         provider: 'hotmart',
         accessType: '30dias',
@@ -1113,7 +1113,7 @@ export async function lookupHotmartEntitlementForEmail(
             const record: HotmartEntitlementRecord = {
               email: normalized,
               buyerName: String(best30DiasSub.sub.subscriber?.name || '').slice(0, 120),
-              plan: 'basic',
+              plan: 'premium',
               billingCycle: 'one_time',
               status: 'active',
               accessType: '30dias',
@@ -1127,7 +1127,7 @@ export async function lookupHotmartEntitlementForEmail(
             persistHotmartStore();
             return {
               active: true,
-              plan: 'basic',
+              plan: 'premium',
               status: 'active',
               provider: 'hotmart',
               accessType: '30dias',
@@ -1164,7 +1164,7 @@ export async function lookupHotmartEntitlementForEmail(
     if (Number.isFinite(expiresMs) && expiresMs > Date.now()) {
       return {
         active: true,
-        plan: 'basic',
+        plan: 'premium',
         status: 'active',
         provider: 'hotmart',
         accessType: '30dias',

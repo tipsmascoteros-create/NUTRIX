@@ -15,9 +15,14 @@ function isObrigadoPath(): boolean {
   return window.location.pathname.replace(/\/+$/, '') === '/obrigado';
 }
 
-function is30DiasPath(): boolean {
-  if (typeof window === 'undefined') return false;
-  return window.location.pathname.replace(/\/+$/, '') === '/30dias';
+type ShortLandingRoute = '30dias' | 'comecar' | null;
+
+function getShortLandingRoute(): ShortLandingRoute {
+  if (typeof window === 'undefined') return null;
+  const normalized = window.location.pathname.replace(/\/+$/, '');
+  if (normalized === '/30dias') return '30dias';
+  if (normalized === '/comecar') return 'comecar';
+  return null;
 }
 
 function hasCompraOkParam(): boolean {
@@ -31,7 +36,7 @@ function hasCompraOkParam(): boolean {
 
 function shouldBootAuthImmediately(): boolean {
   if (typeof window === 'undefined') return false;
-  if (isObrigadoPath() || is30DiasPath()) return false;
+  if (isObrigadoPath() || getShortLandingRoute() !== null) return false;
   try {
     const params = new URLSearchParams(window.location.search);
     if (
@@ -50,7 +55,9 @@ function shouldBootAuthImmediately(): boolean {
 
 export default function App() {
   const [showObrigado, setShowObrigado] = useState<boolean>(() => isObrigadoPath());
-  const [show30Dias, setShow30Dias] = useState<boolean>(() => is30DiasPath());
+  const [shortLandingRoute, setShortLandingRoute] = useState<ShortLandingRoute>(() =>
+    getShortLandingRoute(),
+  );
   const [authActivated, setAuthActivated] = useState<boolean>(() => shouldBootAuthImmediately());
   const [initialAuthIntent, setInitialAuthIntent] = useState<{
     openModal: boolean;
@@ -70,10 +77,10 @@ export default function App() {
     if (typeof window === 'undefined') return;
     const handlePopState = () => {
       const onObrigado = isObrigadoPath();
-      const on30Dias = is30DiasPath();
+      const shortRoute = getShortLandingRoute();
       setShowObrigado(onObrigado);
-      setShow30Dias(on30Dias);
-      if (!onObrigado && !on30Dias && shouldBootAuthImmediately()) {
+      setShortLandingRoute(shortRoute);
+      if (!onObrigado && shortRoute === null && shouldBootAuthImmediately()) {
         const compraOk = hasCompraOkParam();
         if (compraOk) {
           setInitialAuthIntent({ openModal: true, mode: 'register', fromCompraOk: true });
@@ -102,15 +109,19 @@ export default function App() {
     );
   }
 
-  if (show30Dias) {
+  if (shortLandingRoute !== null) {
+    const viewContentName =
+      shortLandingRoute === 'comecar' ? 'NUTRIX Comecar LP' : 'NUTRIX 30 Dias LP';
+
     return (
       <ErrorBoundary>
         <LandingPage30Dias
+          viewContentName={viewContentName}
           onOpenLogin={() => {
             if (typeof window !== 'undefined') {
               window.history.pushState({}, '', '/');
             }
-            setShow30Dias(false);
+            setShortLandingRoute(null);
             setInitialAuthIntent({ openModal: true, mode: 'login', fromCompraOk: false });
             setAuthActivated(true);
           }}

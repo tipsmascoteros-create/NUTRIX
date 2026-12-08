@@ -38,6 +38,18 @@
       "destination": "/index.html"
     },
     {
+      "source": "/comecar",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/comecar/(.*)",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/30dias",
+      "destination": "/index.html"
+    },
+    {
       "source": "/((?!api/|media/|assets/).*)",
       "destination": "/index.html"
     }

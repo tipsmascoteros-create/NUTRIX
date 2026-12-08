@@ -30,6 +30,7 @@ import type { LegalTab } from './LegalModal.tsx';
 interface LandingPage30DiasProps {
   onOpenLogin: () => void;
   onOpenLegal: (tab: LegalTab) => void;
+  viewContentName?: string;
 }
 
 const PAIN_POINTS = [
@@ -85,16 +86,20 @@ const FAQ_ITEMS = [
   },
 ];
 
-export function LandingPage30Dias({ onOpenLogin, onOpenLegal }: LandingPage30DiasProps) {
+export function LandingPage30Dias({
+  onOpenLogin,
+  onOpenLegal,
+  viewContentName = 'NUTRIX 30 Dias LP',
+}: LandingPage30DiasProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
-  const viewContentTrackedRef = useRef(false);
+  const viewContentTrackedRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (viewContentTrackedRef.current) return;
-    viewContentTrackedRef.current = true;
-    trackViewContent('NUTRIX 30 Dias LP', 19);
-  }, []);
+    if (viewContentTrackedRef.current === viewContentName) return;
+    viewContentTrackedRef.current = viewContentName;
+    trackViewContent(viewContentName, 19);
+  }, [viewContentName]);
 
   const scrollToPlans = () => {
     const el = document.getElementById('planos');

@@ -575,10 +575,12 @@ export function GuaranteeBannerSection({
 
 export function LandingFooter({
   onOpenLegal,
+  onOpenLogin,
   darkBgClass = 'bg-[#173D32]',
   accentHoverClass = 'hover:text-[#C3F28B]',
 }: {
   onOpenLegal: (tab: LegalTab) => void;
+  onOpenLogin?: () => void;
   darkBgClass?: string;
   accentHoverClass?: string;
 }) {
@@ -601,11 +603,11 @@ export function LandingFooter({
           </p>
         )}
 
-        <div className="flex flex-nowrap items-center justify-center gap-2.5 sm:gap-5 text-[11px] sm:text-xs font-medium text-white/85 whitespace-nowrap">
+        <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 sm:gap-x-5 text-[11px] sm:text-xs font-medium text-white/85">
           <button
             type="button"
             onClick={() => onOpenLegal('termos')}
-            className={`${accentHoverClass} transition-colors`}
+            className={`${accentHoverClass} transition-colors whitespace-nowrap`}
           >
             Termos de Uso
           </button>
@@ -615,7 +617,7 @@ export function LandingFooter({
           <button
             type="button"
             onClick={() => onOpenLegal('privacidade')}
-            className={`${accentHoverClass} transition-colors`}
+            className={`${accentHoverClass} transition-colors whitespace-nowrap`}
           >
             Privacidade
           </button>
@@ -625,10 +627,24 @@ export function LandingFooter({
           <button
             type="button"
             onClick={() => onOpenLegal('contato')}
-            className={`${accentHoverClass} transition-colors`}
+            className={`${accentHoverClass} transition-colors whitespace-nowrap`}
           >
             Contato
           </button>
+          {onOpenLogin && (
+            <>
+              <span aria-hidden="true" className="text-white/35">
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={onOpenLogin}
+                className={`text-white/70 ${accentHoverClass} transition-colors whitespace-nowrap`}
+              >
+                Já sou aluno
+              </button>
+            </>
+          )}
         </div>
       </div>
     </footer>

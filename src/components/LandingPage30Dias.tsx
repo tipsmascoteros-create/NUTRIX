@@ -9,12 +9,10 @@ import {
   ShoppingBag,
   Trash2,
 } from 'lucide-react';
-import heroImg800 from '../assets/images/nutrix-hero-800.webp';
-import heroImg1600 from '../assets/images/nutrix-hero-1600.webp';
 import { trackViewContent } from '../lib/checkoutLinks.ts';
 import {
   AfterPaymentSection,
-  AppShotsGrid,
+  APP_SHOTS,
   DeliveryCalloutSection,
   GUARANTEE_TEXT,
   GuaranteeBannerSection,
@@ -36,15 +34,15 @@ interface LandingPage30DiasProps {
 const PAIN_POINTS = [
   {
     icon: Refrigerator,
-    text: 'Abre a geladeira e não sabe o que fazer',
+    text: 'São 19h, você abre a geladeira… e nada parece virar uma refeição.',
   },
   {
     icon: Trash2,
-    text: 'Compra demais e joga comida fora',
+    text: 'Verdura murcha, frango esquecido: comida (e dinheiro) indo pro lixo toda semana.',
   },
   {
     icon: ShoppingBag,
-    text: 'No fim, acaba pedindo delivery de novo',
+    text: 'Cansada, acaba pedindo delivery de novo — e a conta do mês só aumenta.',
   },
 ];
 
@@ -52,14 +50,17 @@ const HOW_IT_WORKS = [
   {
     icon: Camera,
     text: '1. Diga o que tem em casa (ou tire uma foto da geladeira)',
+    shot: APP_SHOTS[0],
   },
   {
     icon: ChefHat,
     text: '2. Receba receitas e o cardápio da semana',
+    shot: APP_SHOTS[1],
   },
   {
     icon: ClipboardList,
     text: '3. Gere a lista de compras só com o que falta',
+    shot: APP_SHOTS[2],
   },
 ];
 
@@ -92,14 +93,45 @@ export function LandingPage30Dias({
   viewContentName = 'NUTRIX 30 Dias LP',
 }: LandingPage30DiasProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
-  const [heroImgFailed, setHeroImgFailed] = useState(false);
   const viewContentTrackedRef = useRef<string | null>(null);
+  const heroVideoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (viewContentTrackedRef.current === viewContentName) return;
     viewContentTrackedRef.current = viewContentName;
     trackViewContent(viewContentName, 19);
   }, [viewContentName]);
+
+  useEffect(() => {
+    const video = heroVideoRef.current;
+    if (!video) return;
+
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+
+    const tryPlay = () => {
+      video.muted = true;
+      video.defaultMuted = true;
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {});
+      }
+    };
+
+    tryPlay();
+
+    const handleCanPlay = () => {
+      if (video.paused) {
+        tryPlay();
+      }
+    };
+
+    video.addEventListener('canplay', handleCanPlay);
+    return () => {
+      video.removeEventListener('canplay', handleCanPlay);
+    };
+  }, []);
 
   const scrollToPlans = () => {
     const el = document.getElementById('planos');
@@ -110,9 +142,9 @@ export function LandingPage30Dias({
 
   return (
     <div className="min-h-screen bg-[#F5F7F5] text-[#111B17] pb-20 md:pb-0">
-      {/* Top Bar (3-zone contract) */}
+      {/* Top Bar minimalista para página de anúncios */}
       <header className="sticky top-0 z-40 bg-[#0F3D2E] text-white border-b border-white/10">
-        <div className="max-w-5xl mx-auto px-5 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-6">
+        <div className="max-w-5xl mx-auto px-5 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-4">
           <a
             href="#inicio-30dias"
             className="font-display text-xl font-bold tracking-tight text-white whitespace-nowrap shrink-0"
@@ -120,109 +152,71 @@ export function LandingPage30Dias({
             NUTRIX
           </a>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-white/80">
-            <a
-              href="#como-funciona-30dias"
-              className="hover:text-[#B8E63C] transition-colors whitespace-nowrap shrink-0"
-            >
-              Como funciona
-            </a>
-            <a
-              href="#exemplo-semana"
-              className="hover:text-[#B8E63C] transition-colors whitespace-nowrap shrink-0"
-            >
-              Exemplo
-            </a>
-            <a
-              href="#planos"
-              className="hover:text-[#B8E63C] transition-colors whitespace-nowrap shrink-0"
-            >
-              Planos
-            </a>
-            <a
-              href="#faq-30dias"
-              className="hover:text-[#B8E63C] transition-colors whitespace-nowrap shrink-0"
-            >
-              Dúvidas
-            </a>
-          </nav>
-
           <button
             type="button"
-            onClick={onOpenLogin}
-            className="px-3.5 py-2 rounded-xl border border-white/25 text-xs sm:text-sm font-semibold text-white hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+            onClick={scrollToPlans}
+            className="px-4 py-2 rounded-xl bg-[#B8E63C] text-[#0F3D2E] text-xs sm:text-sm font-bold hover:bg-[#A6D62D] transition-colors whitespace-nowrap shrink-0"
           >
-            Já sou aluno
+            Ver planos
           </button>
         </div>
       </header>
 
-      {/* HERO */}
+      {/* HERO alinhado ao anúncio em vídeo */}
       <section
         id="inicio-30dias"
-        className="max-w-5xl mx-auto px-5 sm:px-8 pt-7 pb-12 sm:pt-12 sm:pb-16"
+        className="max-w-5xl mx-auto px-5 sm:px-8 pt-6 pb-12 sm:pt-10 sm:pb-16"
       >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-          <div className="lg:col-span-6 space-y-5 text-left">
-            <h1 className="font-display text-3xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight text-[#111B17] leading-[1.12] text-balance">
-              Sua família comendo bem, gastando menos no mercado.
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-x-10 lg:gap-y-5 items-center">
+          {/* Título e subtítulo */}
+          <div className="lg:col-span-7 lg:col-start-1 lg:row-start-1 lg:self-end space-y-4 text-left">
+            <h1 className="font-display text-[1.85rem] sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight text-[#111B17] leading-[1.14] text-balance">
+              Abre a geladeira e não sabe o que fazer pro jantar?
             </h1>
 
-            <p className="text-base sm:text-lg text-[#455750] leading-relaxed">
-              O NUTRIX monta o cardápio da semana com o que você já tem em casa e gera a lista de
-              compras só com o que falta. Sem desperdício, sem delivery de última hora.
+            <p className="text-[15px] sm:text-lg text-[#455750] leading-relaxed">
+              O NUTRIX transforma o que você já tem em casa em receitas prontas, monta o cardápio
+              da semana e a lista de compras só com o que falta. Menos desperdício, menos delivery,
+              mais dinheiro no bolso.
             </p>
+          </div>
 
-            <div className="pt-1 space-y-3">
-              <button
-                type="button"
-                onClick={scrollToPlans}
-                className="w-full sm:w-auto px-7 py-4 rounded-xl bg-[#B8E63C] text-[#0F3D2E] font-bold text-sm sm:text-base hover:bg-[#A6D62D] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm text-center"
-              >
-                <span>QUERO COMEÇAR AGORA</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
-
-              <p className="rounded-xl bg-[#E7EFEA] border border-[#C5D5CC] px-3.5 py-2.5 text-xs text-[#0F3D2E] font-medium leading-relaxed">
-                {WELCOME_BONUS_TEXT}
-              </p>
-
-              <p className="text-xs text-[#52635B] font-medium">
-                A partir de R$&nbsp;19,00/mês · Cancele quando quiser · 🛡️ {GUARANTEE_TEXT}
-              </p>
+          {/* Vídeo vertical em moldura de celular (no celular: logo abaixo do título/subtítulo e acima do botão) */}
+          <div className="lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 flex justify-center">
+            <div className="w-full max-w-[240px] sm:max-w-[260px] lg:max-w-[300px] rounded-[32px] overflow-hidden border-[6px] border-[#0F3D2E] bg-[#0F3D2E] shadow-[0_20px_50px_rgba(15,61,46,0.18)]">
+              <video
+                ref={heroVideoRef}
+                src="/comecar/demo.mp4"
+                poster="/comecar/poster.jpg"
+                autoPlay
+                muted
+                loop
+                playsInline
+                preload="metadata"
+                aria-label="Demonstração do app NUTRIX funcionando no celular"
+                className="w-full aspect-[9/16] object-cover block"
+              />
             </div>
           </div>
 
-          <div className="lg:col-span-6">
-            {SHOW_APP_SHOTS ? (
-              <AppShotsGrid eager />
-            ) : (
-              <div className="overflow-hidden rounded-2xl border border-[#DCE4DF] bg-[#0F3D2E]">
-                {!heroImgFailed ? (
-                  <img
-                    src={heroImg1600}
-                    srcSet={`${heroImg800} 800w, ${heroImg1600} 1600w`}
-                    sizes="(max-width: 1024px) 100vw, 520px"
-                    alt="NUTRIX — Cardápio da semana e receitas com o que você já tem em casa"
-                    width={1600}
-                    height={900}
-                    loading="eager"
-                    fetchPriority="high"
-                    decoding="sync"
-                    referrerPolicy="no-referrer"
-                    onError={() => setHeroImgFailed(true)}
-                    className="w-full h-auto block object-cover"
-                  />
-                ) : (
-                  <div className="aspect-[16/9] bg-gradient-to-br from-[#0F3D2E] to-[#1A5844] flex flex-col items-center justify-center p-8 text-center text-white">
-                    <p className="font-display text-2xl font-bold text-[#B8E63C]">NUTRIX</p>
-                    <p className="text-sm text-white/85 mt-2 max-w-xs">
-                      Cardápio semanal e lista de compras inteligente no seu celular.
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
+          {/* CTA + bônus PDF + linha de garantia */}
+          <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 lg:self-start space-y-3 text-left">
+            <button
+              type="button"
+              onClick={scrollToPlans}
+              className="w-full sm:w-auto px-7 py-4 rounded-xl bg-[#B8E63C] text-[#0F3D2E] font-bold text-sm sm:text-base hover:bg-[#A6D62D] transition-colors inline-flex items-center justify-center gap-2.5 shadow-sm text-center"
+            >
+              <span>QUERO COMEÇAR AGORA</span>
+              <ArrowRight className="w-4 h-4 shrink-0" />
+            </button>
+
+            <p className="rounded-xl bg-[#E7EFEA] border border-[#C5D5CC] px-3.5 py-2.5 text-xs text-[#0F3D2E] font-medium leading-relaxed">
+              {WELCOME_BONUS_TEXT}
+            </p>
+
+            <p className="text-xs text-[#52635B] font-medium leading-relaxed">
+              A partir de R$&nbsp;19,00/mês · Cancele quando quiser · 🛡️ {GUARANTEE_TEXT}
+            </p>
           </div>
         </div>
       </section>
@@ -245,20 +239,25 @@ export function LandingPage30Dias({
                   <div className="w-10 h-10 rounded-xl bg-[#0F3D2E] text-[#B8E63C] flex items-center justify-center shrink-0">
                     <Icon className="w-5 h-5" aria-hidden="true" />
                   </div>
-                  <p className="font-display text-base sm:text-lg font-semibold text-[#111B17] leading-snug">
+                  <p className="font-display text-base sm:text-[17px] font-semibold text-[#111B17] leading-snug">
                     {item.text}
                   </p>
                 </li>
               );
             })}
           </ul>
+
+          <p className="mt-7 pt-6 border-t border-[#E5ECE8] font-display text-base sm:text-lg font-semibold text-[#0F3D2E] leading-snug text-center max-w-2xl mx-auto text-balance">
+            Não é falta de vontade. É falta de um plano simples — e é isso que o NUTRIX faz por
+            você.
+          </p>
         </div>
       </section>
 
       {/* SEÇÃO DINHEIRO */}
       <DeliveryCalloutSection maxWidthClass="max-w-4xl" />
 
-      {/* COMO FUNCIONA (3 PASSOS) */}
+      {/* COMO FUNCIONA (3 PASSOS + 3 CAPTURAS DO APP) */}
       <section
         id="como-funciona-30dias"
         className="bg-white border-y border-[#E1E8E4] py-12 sm:py-16"
@@ -268,17 +267,44 @@ export function LandingPage30Dias({
             Como funciona
           </h2>
 
-          <ol className="mt-7 divide-y divide-[#E1E8E4] border-y border-[#E1E8E4]">
+          <ol className="mt-8 space-y-6 sm:space-y-8">
             {HOW_IT_WORKS.map((step) => {
               const Icon = step.icon;
               return (
-                <li key={step.text} className="py-5 sm:py-6 flex items-center gap-4">
-                  <div className="w-10 h-10 rounded-xl bg-[#E7EFEA] text-[#0F3D2E] flex items-center justify-center shrink-0">
-                    <Icon className="w-5 h-5" aria-hidden="true" />
+                <li
+                  key={step.text}
+                  className="rounded-2xl bg-[#F5F7F5] border border-[#DCE4DF] p-5 sm:p-7 grid grid-cols-1 md:grid-cols-12 gap-5 md:gap-8 items-center"
+                >
+                  <div className="md:col-span-7 flex items-start gap-4">
+                    <div className="w-11 h-11 rounded-xl bg-[#0F3D2E] text-[#B8E63C] flex items-center justify-center shrink-0 mt-0.5">
+                      <Icon className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <p className="font-display text-lg sm:text-xl font-bold text-[#111B17] leading-snug">
+                        {step.text}
+                      </p>
+                      {SHOW_APP_SHOTS && step.shot && (
+                        <p className="text-xs sm:text-sm text-[#455750]">{step.shot.label}</p>
+                      )}
+                    </div>
                   </div>
-                  <p className="font-display text-lg sm:text-xl font-semibold text-[#111B17] leading-snug">
-                    {step.text}
-                  </p>
+
+                  {SHOW_APP_SHOTS && step.shot && (
+                    <div className="md:col-span-5 flex justify-center md:justify-end">
+                      <figure className="w-full max-w-[230px] sm:max-w-[250px] rounded-2xl overflow-hidden border border-[#C5D5CC] bg-white shadow-xs">
+                        <img
+                          src={step.shot.src}
+                          alt={step.shot.alt}
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                          className="w-full aspect-[9/16] object-cover block bg-[#E7EFEA]"
+                        />
+                        <figcaption className="px-3 py-2 text-xs font-semibold text-[#0F3D2E] text-center">
+                          {step.shot.label}
+                        </figcaption>
+                      </figure>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -338,9 +364,10 @@ export function LandingPage30Dias({
         </div>
       </section>
 
-      {/* Footer unificado */}
+      {/* Footer unificado com link discreto "Já sou aluno" */}
       <LandingFooter
         onOpenLegal={onOpenLegal}
+        onOpenLogin={onOpenLogin}
         darkBgClass="bg-[#0F3D2E]"
         accentHoverClass="hover:text-[#B8E63C]"
       />

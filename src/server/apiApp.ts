@@ -375,7 +375,7 @@ export function createApiApp(): Express {
         if (access.freeRecipesUsed + inFlight >= FREE_PLAN_MAX_RECIPES) {
           res.status(403).json({
             error:
-              'Você usou suas 3 receitas grátis 🎉 Continue cozinhando com o que tem em casa por menos de R$ 0,65 por dia.',
+              'Ative um plano NUTRIX para continuar gerando receitas personalizadas com o que você tem em casa.',
             code: 'FREE_LIMIT_REACHED',
             freeRecipesUsed: FREE_PLAN_MAX_RECIPES,
             freeRecipesLimit: FREE_PLAN_MAX_RECIPES,

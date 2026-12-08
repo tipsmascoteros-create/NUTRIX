@@ -75,6 +75,19 @@ export function trackPlanCheckoutClick(
 }
 
 /**
+ * Fires standard Meta Pixel ViewContent event on landing pages.
+ */
+export function trackViewContent(contentName: string, value = 19): void {
+  if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+    window.fbq('track', 'ViewContent', {
+      content_name: contentName,
+      value,
+      currency: 'BRL',
+    });
+  }
+}
+
+/**
  * Fires standard Meta Pixel Lead event when clicking free trial / signup CTAs.
  */
 export function trackFreeTrialLead(): void {

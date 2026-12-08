@@ -19,6 +19,7 @@ import {
 } from '../lib/checkoutLinks.ts';
 import { logAnalyticsEvent } from '../lib/nutrixService.ts';
 import type { UserProfile } from '../types/nutrix.ts';
+import { GUARANTEE_TEXT, WELCOME_BONUS_TEXT } from './LandingSharedSections.tsx';
 
 export type LockedFeatureKey = 'photo' | 'planner' | 'economy';
 
@@ -294,7 +295,7 @@ export function UpgradeModal({
                   >
                     <span>Anual</span>
                     <span className="px-2 py-0.5 rounded-full bg-[#C3F28B] text-[#173D32] text-[10px] font-bold leading-none">
-                      Economize 17%
+                      pague 10 meses, use 12
                     </span>
                   </button>
                 </div>
@@ -333,7 +334,11 @@ export function UpgradeModal({
                       </div>
                     )}
 
-                    <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-[#24342D]">
+                    <div className="mt-4 rounded-xl bg-white border border-[#C5D5CC] px-3 py-2.5 text-[11px] text-[#173D32] leading-relaxed">
+                      {WELCOME_BONUS_TEXT}
+                    </div>
+
+                    <ul className="mt-4 space-y-2.5 text-xs sm:text-sm text-[#24342D]">
                       {BASIC_HIGHLIGHTS.map((item) => (
                         <li key={item} className="flex items-start gap-2">
                           <Check className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
@@ -360,7 +365,7 @@ export function UpgradeModal({
                       <ExternalLink className="w-3.5 h-3.5 opacity-75" />
                     </a>
                     <p className="text-[11px] text-[#455750] text-center leading-snug">
-                      🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
+                      🛡️ {GUARANTEE_TEXT}
                     </p>
                   </div>
                 </div>
@@ -393,7 +398,11 @@ export function UpgradeModal({
                       </div>
                     )}
 
-                    <ul className="mt-5 space-y-2.5 text-xs sm:text-sm text-white/95">
+                    <div className="mt-4 rounded-xl bg-white/10 border border-[#C3F28B]/35 px-3 py-2.5 text-[11px] text-white/95 leading-relaxed">
+                      {WELCOME_BONUS_TEXT}
+                    </div>
+
+                    <ul className="mt-4 space-y-2.5 text-xs sm:text-sm text-white/95">
                       {PREMIUM_HIGHLIGHTS.map((item) => (
                         <li key={item} className="flex items-start gap-2">
                           <Check className="w-4 h-4 text-[#C3F28B] shrink-0 mt-0.5" />
@@ -420,7 +429,7 @@ export function UpgradeModal({
                       <ExternalLink className="w-3.5 h-3.5 opacity-80" />
                     </a>
                     <p className="text-[11px] text-white/80 text-center leading-snug">
-                      🛡️ Garantia Geladeira Inteligente de 7 dias · 100% do seu dinheiro de volta
+                      🛡️ {GUARANTEE_TEXT}
                     </p>
                   </div>
                 </div>

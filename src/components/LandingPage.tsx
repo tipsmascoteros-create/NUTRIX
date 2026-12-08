@@ -2,11 +2,23 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import heroImg800 from '../assets/images/nutrix-hero-800.webp';
 import heroImg1600 from '../assets/images/nutrix-hero-1600.webp';
 import {
-  getHotmartCheckoutUrl,
   HOTMART_CHECKOUT_URLS,
   trackPlanCheckoutClick,
-  type BillingCycle,
+  trackViewContent,
 } from '../lib/checkoutLinks.ts';
+import {
+  AfterPaymentSection,
+  AppShotsGrid,
+  DeliveryCalloutSection,
+  GUARANTEE_TEXT,
+  GuaranteeBannerSection,
+  LandingFooter,
+  SampleWeekSection,
+  SHOW_APP_SHOTS,
+  TestimonialsSection,
+  UnifiedPlansSection,
+  WELCOME_BONUS_TEXT,
+} from './LandingSharedSections.tsx';
 import type { LegalTab } from './LegalModal.tsx';
 
 const AppShowcaseCarousel = lazy(() =>
@@ -65,24 +77,6 @@ function ChevronDownIcon({ className }: { className?: string }) {
   );
 }
 
-function ShieldCheckIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
-      <path d="m9 12 2 2 4-4" />
-    </svg>
-  );
-}
-
 function ProblemAlertIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -98,43 +92,6 @@ function ProblemAlertIcon({ className }: { className?: string }) {
       <circle cx="12" cy="12" r="9" />
       <path d="M12 8v4" />
       <path d="M12 16h.01" />
-    </svg>
-  );
-}
-
-function DatabaseCheckIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <ellipse cx="12" cy="5" rx="8" ry="3" />
-      <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
-      <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
-    </svg>
-  );
-}
-
-function LockIcon({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
-      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
     </svg>
   );
 }
@@ -296,11 +253,15 @@ const DIFFERENTIATORS = [
 const FAQS = [
   {
     q: 'E se eu não gostar?',
-    a: 'Você tem a Garantia Geladeira Inteligente: 7 dias para usar o NUTRIX. Se não conseguir preparar pelo menos 3 refeições com o que já tinha em casa, ou simplesmente não gostar, é só solicitar o reembolso pela Hotmart e devolvemos 100% do valor. Sem perguntas.',
+    a: 'Teste por 7 dias. Se não gostar, devolvemos 100% do seu dinheiro, sem perguntas. Basta solicitar o reembolso pela Hotmart.',
   },
   {
     q: 'O que é o NUTRIX?',
     a: 'O NUTRIX é uma plataforma de organização alimentar que ajuda você a descobrir receitas com os ingredientes que tem em casa, controlar sua despensa, acompanhar informações nutricionais, planejar refeições e organizar seus gastos com alimentação.',
+  },
+  {
+    q: 'Como recebo o Cardápio Econômico de 30 Dias em PDF?',
+    a: 'Todos os novos assinantes (Básico ou Premium, mensal ou anual) recebem o Cardápio Econômico de 30 Dias em PDF como bônus de boas-vindas, com 30 jantares práticos, listas de compras semanais para 4 pessoas, custo estimado por porção e calorias aproximadas.',
   },
   {
     q: 'Preciso entender de nutrição para usar o NUTRIX?',
@@ -320,7 +281,7 @@ const FAQS = [
   },
   {
     q: 'Posso cancelar minha assinatura?',
-    a: 'Sim. Você pode cancelar sua assinatura a qualquer momento pela Hotmart, sem fidelidade. Além disso, você conta com a Garantia Geladeira Inteligente de 7 dias: se não conseguir preparar pelo menos 3 refeições com o que já tinha em casa, ou simplesmente não gostar, devolvemos 100% do valor sem perguntas.',
+    a: 'Sim. Você pode cancelar sua assinatura a qualquer momento pela Hotmart, sem fidelidade e sem multa. Além disso, teste por 7 dias: se não gostar, devolvemos 100% do seu dinheiro, sem perguntas.',
   },
   {
     q: 'As informações nutricionais são precisas?',
@@ -336,14 +297,15 @@ const FAQS = [
   },
 ];
 
-export function LandingPage({
-  onOpenLogin,
-  onOpenLegal,
-}: LandingPageProps) {
+export function LandingPage({ onOpenLogin, onOpenLegal }: LandingPageProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
-  const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
+  const viewContentTrackedRef = useRef(false);
 
-  const isAnnual = billingCycle === 'annual';
+  useEffect(() => {
+    if (viewContentTrackedRef.current) return;
+    viewContentTrackedRef.current = true;
+    trackViewContent('NUTRIX', 19);
+  }, []);
 
   const scrollToPlans = () => {
     const el = document.getElementById('planos');
@@ -365,16 +327,34 @@ export function LandingPage({
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-white/80">
-            <a href="#como-funciona" className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0">
+            <a
+              href="#como-funciona"
+              className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0"
+            >
               Como funciona
             </a>
-            <a href="#recursos" className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0">
+            <a
+              href="#recursos"
+              className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0"
+            >
               Recursos
             </a>
-            <a href="#planos" className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0">
+            <a
+              href="#exemplo-semana"
+              className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0"
+            >
+              Exemplo
+            </a>
+            <a
+              href="#planos"
+              className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0"
+            >
               Planos
             </a>
-            <a href="#duvidas" className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0">
+            <a
+              href="#duvidas"
+              className="hover:text-[#C3F28B] transition-colors whitespace-nowrap shrink-0"
+            >
               Dúvidas
             </a>
           </nav>
@@ -424,7 +404,7 @@ export function LandingPage({
             planejar suas refeições e economizar nas compras
           </p>
 
-          <div className="mt-8 flex flex-col items-center justify-center gap-2.5">
+          <div className="mt-8 flex flex-col items-center justify-center gap-3 max-w-2xl">
             <button
               type="button"
               onClick={scrollToPlans}
@@ -433,8 +413,11 @@ export function LandingPage({
               <span>QUERO O NUTRIX — a partir de R$&nbsp;15,83/mês</span>
               <ArrowRightIcon className="w-4 h-4 text-[#C3F28B] shrink-0" />
             </button>
+            <p className="rounded-xl bg-[#E7EFEA] border border-[#C5D5CC] px-4 py-2.5 text-xs sm:text-sm font-medium text-[#173D32] leading-snug">
+              {WELCOME_BONUS_TEXT}
+            </p>
             <span className="text-xs sm:text-sm font-medium text-[#52635B]">
-              🛡️ Garantia de 7 dias: não gostou, devolvemos 100% do valor
+              🛡️ {GUARANTEE_TEXT}
             </span>
           </div>
         </div>
@@ -479,8 +462,11 @@ export function LandingPage({
         </div>
       </section>
 
+      {/* COMPARAÇÃO COM DELIVERY */}
+      <DeliveryCalloutSection maxWidthClass="max-w-5xl" />
+
       {/* SEÇÃO 3 — APRESENTAÇÃO DA SOLUÇÃO */}
-      <section id="recursos" className="max-w-5xl mx-auto px-5 sm:px-8 pt-12 pb-12 lg:pt-16 lg:pb-16">
+      <section id="recursos" className="max-w-5xl mx-auto px-5 sm:px-8 pt-6 pb-12 lg:pt-8 lg:pb-16">
         <div className="max-w-3xl mx-auto text-center">
           <h2 className="font-display text-2xl sm:text-3xl lg:text-4xl font-bold text-[#111B17] leading-tight text-balance">
             Conheça o NUTRIX: muito mais do que receitas, uma nova forma de organizar sua
@@ -501,9 +487,20 @@ export function LandingPage({
         </p>
       </section>
 
-      {/* SEÇÃO 4 — PRÉVIA DO APP POR DENTRO (CARROSSEL DINÂMICO) */}
-      <section id="como-funciona" className="bg-[#173D32] text-white py-7 lg:py-9 overflow-hidden min-h-[340px]">
-        {/* Carrossel horizontal responsivo com telas reais do NUTRIX por dentro */}
+      {/* SEÇÃO 4 — COMO FUNCIONA (TELAS REAIS + CARROSSEL) */}
+      <section id="como-funciona" className="bg-[#173D32] text-white py-10 lg:py-14 overflow-hidden">
+        {SHOW_APP_SHOTS && (
+          <div className="max-w-4xl mx-auto px-5 sm:px-8 mb-10">
+            <div className="text-center max-w-2xl mx-auto mb-6 space-y-1.5">
+              <p className="text-xs font-semibold text-[#C3F28B]">Como funciona na prática</p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-white text-balance">
+                Da foto da geladeira à lista de compras em minutos
+              </h2>
+            </div>
+            <AppShotsGrid />
+          </div>
+        )}
+
         <Suspense fallback={<div className="h-[280px]" aria-hidden="true" />}>
           <AppShowcaseCarousel />
         </Suspense>
@@ -547,8 +544,11 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* SEÇÃO 6 — BLOCO EMOCIONAL */}
-      <section className="max-w-5xl mx-auto px-5 sm:px-8 pb-14 lg:pb-20">
+      {/* SEÇÃO 6 — VEJA UMA SEMANA DE EXEMPLO */}
+      <SampleWeekSection id="exemplo-semana" maxWidthClass="max-w-5xl" />
+
+      {/* SEÇÃO 6B — BLOCO EMOCIONAL */}
+      <section className="max-w-5xl mx-auto px-5 sm:px-8 py-14 lg:py-18">
         <div className="rounded-3xl bg-[#173D32] text-white px-6 py-9 sm:px-12 sm:py-12">
           <div className="max-w-2xl mx-auto">
             <h2 className="font-display text-2xl sm:text-3xl lg:text-[2.15rem] font-bold leading-tight text-balance text-center">
@@ -588,264 +588,17 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* SEÇÃO 7 — PLANOS */}
-      <section id="planos" className="bg-white border-y border-[#E1E8E4] py-16 lg:py-24">
-        <div className="max-w-7xl mx-auto px-5 sm:px-8">
-          <div className="max-w-2xl mb-10">
-            <p className="text-xs font-medium text-[#173D32] mb-2">Transparência total</p>
-            <h2 className="font-display text-3xl sm:text-4xl font-bold text-[#111B17] text-balance">
-              Escolha o plano ideal para a sua cozinha
-            </h2>
-            {isAnnual ? (
-              <p className="mt-3 text-base text-[#455750] leading-snug">
-                No plano anual o Básico sai por{' '}
-                <strong className="font-bold text-[#111B17]">menos de R$&nbsp;0,53 por dia</strong>{' '}
-                e o Premium por{' '}
-                <strong className="font-bold text-[#111B17]">pouco mais de R$&nbsp;1 por dia.</strong>
-              </p>
-            ) : (
-              <p className="mt-3 text-base text-[#455750] leading-snug">
-                Organize sua rotina a partir de{' '}
-                <strong className="font-bold text-[#111B17]">
-                  menos de R$&nbsp;0,65 por dia no plano Básico
-                </strong>{' '}
-                ou libere toda a automação do{' '}
-                <strong className="font-bold text-[#111B17]">
-                  NUTRIX Premium por menos de R$&nbsp;1,25 por dia.
-                </strong>
-              </p>
-            )}
-          </div>
+      {/* SEÇÃO 7 — PLANOS UNIFICADOS */}
+      <UnifiedPlansSection id="planos" maxWidthClass="max-w-7xl" />
 
-          {/* Seletor Mensal / Anual */}
-          <div className="mb-8 flex justify-center">
-            <div
-              role="group"
-              aria-label="Periodicidade da assinatura"
-              className="inline-flex items-center p-1.5 rounded-full bg-[#E7EFEA] border border-[#C5D5CC] max-w-full"
-            >
-              <button
-                type="button"
-                aria-pressed={!isAnnual}
-                onClick={() => setBillingCycle('monthly')}
-                className={`px-5 sm:px-6 py-2 rounded-full text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
-                  !isAnnual
-                    ? 'bg-[#173D32] text-white shadow-xs'
-                    : 'text-[#3D5248] hover:text-[#111B17]'
-                }`}
-              >
-                Mensal
-              </button>
-              <button
-                type="button"
-                aria-pressed={isAnnual}
-                onClick={() => setBillingCycle('annual')}
-                className={`px-4 sm:px-5 py-2 rounded-full text-xs sm:text-sm font-bold transition-colors inline-flex items-center gap-2 whitespace-nowrap ${
-                  isAnnual
-                    ? 'bg-[#173D32] text-white shadow-xs'
-                    : 'text-[#3D5248] hover:text-[#111B17]'
-                }`}
-              >
-                <span>Anual</span>
-                <span className="px-2 py-0.5 rounded-full bg-[#C3F28B] text-[#173D32] text-[10px] sm:text-[11px] font-bold leading-none">
-                  2 meses grátis
-                </span>
-              </button>
-            </div>
-          </div>
+      {/* SEÇÃO 7B — O QUE ACONTECE DEPOIS DE PAGAR */}
+      <AfterPaymentSection maxWidthClass="max-w-5xl" />
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-            {/* BÁSICO */}
-            <div className="border border-[#C5D5CC] rounded-2xl p-7 sm:p-9 bg-[#E7EFEA] shadow-xs flex flex-col justify-between">
-              <div>
-                <p className="text-xs font-medium text-[#3D5248]">
-                  {isAnnual
-                    ? 'Essencial para o dia a dia · Menos de R$ 0,53 por dia'
-                    : 'Essencial para o dia a dia · Menos de R$ 0,65 por dia'}
-                </p>
-                <h3 className="font-display text-2xl font-bold text-[#111B17] mt-1">
-                  NUTRIX BÁSICO
-                </h3>
-                {isAnnual ? (
-                  <div className="mt-4 space-y-1">
-                    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
-                      <span className="font-display text-4xl font-bold tabular-nums text-[#111B17] whitespace-nowrap shrink-0">
-                        R$&nbsp;190
-                      </span>
-                      <span className="text-sm font-medium text-[#3D5248]">/ano</span>
-                    </div>
-                    <p className="text-sm font-semibold text-[#173D32]">
-                      equivale a R$&nbsp;15,83/mês
-                    </p>
-                    <p className="text-xs text-[#3D5248]">
-                      ou 6x de R$&nbsp;35,65 no cartão
-                    </p>
-                    <p className="pt-0.5 text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="line-through text-[#52635B] tabular-nums">R$&nbsp;228</span>
-                      <span className="font-semibold text-[#173D32]">economize R$&nbsp;38</span>
-                    </p>
-                  </div>
-                ) : (
-                  <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="font-display text-4xl font-bold tabular-nums text-[#111B17] whitespace-nowrap shrink-0">
-                      R$&nbsp;19,00
-                    </span>
-                    <span className="text-sm text-[#3D5248]">/ mês · cancele quando quiser</span>
-                  </div>
-                )}
+      {/* DEPOIMENTOS (somente se SHOW_TESTIMONIALS = true e TESTIMONIALS tiver itens) */}
+      <TestimonialsSection maxWidthClass="max-w-5xl" />
 
-                <ul className="mt-7 space-y-3 text-sm text-[#1D2E27]">
-                  {[
-                    'Perfil alimentar completo com alergias, restrições e orçamento',
-                    'Até 30 ingredientes ativos organizados na sua despensa',
-                    'Até 12 receitas personalizadas por semana no Chef',
-                    'Calorias, proteínas, carboidratos, gorduras e fibras por porção',
-                    'Ajuste dinâmico de porções, favoritos e avaliação de receitas',
-                    'Lista de compras integrada aos ingredientes faltantes',
-                    'Histórico completo das últimas 15 receitas salvas',
-                  ].map((feat) => (
-                    <li key={feat} className="flex items-start gap-2.5">
-                      <CheckIcon className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="mt-8 space-y-3">
-                <a
-                  href={getHotmartCheckoutUrl('basic', billingCycle)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackPlanCheckoutClick('basic', billingCycle)}
-                  className="w-full py-3.5 px-5 rounded-xl bg-white border border-[#173D32] text-[#173D32] font-semibold text-sm hover:bg-[#173D32] hover:text-white transition-colors block text-center"
-                >
-                  {isAnnual ? 'ASSINAR BÁSICO ANUAL' : 'ASSINAR NUTRIX BÁSICO'}
-                </a>
-                <div className="rounded-xl bg-white/80 border border-[#C5D5CC] px-3.5 py-2.5 text-xs text-[#1D2E27] leading-snug text-center sm:text-left">
-                  🛡️ <strong className="font-semibold">Garantia Geladeira Inteligente de 7 dias</strong> · 100% do seu dinheiro de volta
-                </div>
-              </div>
-            </div>
-
-            {/* PREMIUM */}
-            <div className="border-2 border-[#173D32] rounded-2xl p-7 sm:p-9 bg-[#173D32] text-white flex flex-col justify-between">
-              <div>
-                <p className="text-xs font-medium text-[#C3F28B]">
-                  Recomendado · Experiência completa
-                </p>
-                <h3 className="font-display text-2xl font-bold mt-1">NUTRIX PREMIUM</h3>
-                {isAnnual ? (
-                  <div className="mt-4 space-y-1">
-                    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
-                      <span className="font-display text-4xl font-bold tabular-nums text-[#C3F28B] whitespace-nowrap shrink-0">
-                        R$&nbsp;370
-                      </span>
-                      <span className="text-sm font-medium text-white/80">/ano</span>
-                    </div>
-                    <p className="text-sm font-semibold text-white">
-                      equivale a R$&nbsp;30,83/mês
-                    </p>
-                    <p className="text-xs text-white/80">
-                      ou 6x de R$&nbsp;69,41 no cartão
-                    </p>
-                    <p className="pt-0.5 text-xs flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className="line-through text-white/60 tabular-nums">R$&nbsp;444</span>
-                      <span className="font-semibold text-[#C3F28B]">economize R$&nbsp;74</span>
-                    </p>
-                  </div>
-                ) : (
-                  <div className="mt-4 flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <span className="font-display text-4xl font-bold tabular-nums text-[#C3F28B] whitespace-nowrap shrink-0">
-                      R$&nbsp;37,00
-                    </span>
-                    <span className="text-sm text-white/80">/ mês · cancele quando quiser</span>
-                  </div>
-                )}
-
-                <ul className="mt-7 space-y-3 text-sm text-white/95">
-                  {[
-                    'Tudo do plano Básico, com geração ampliada de receitas no Chef',
-                    'Reconhecimento de ingredientes por fotografia (geladeira e bancada)',
-                    'Despensa ilimitada com alertas inteligentes de validade',
-                    'Análise nutricional completa com micronutrientes e histórico ilimitado',
-                    'Planejamento alimentar semanal automático (café, almoço, lanche e jantar)',
-                    'Lista de compras automática descontando o estoque da despensa',
-                    'Calculadora de custo por porção e substituições econômicas inteligentes',
-                    'Painel Zero Desperdício e memória adaptativa de preferências',
-                  ].map((feat) => (
-                    <li key={feat} className="flex items-start gap-2.5">
-                      <CheckIcon className="w-4 h-4 text-[#C3F28B] shrink-0 mt-0.5" />
-                      <span>{feat}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="mt-8 space-y-3">
-                <a
-                  href={getHotmartCheckoutUrl('premium', billingCycle)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => trackPlanCheckoutClick('premium', billingCycle)}
-                  className="w-full py-3.5 px-5 rounded-xl bg-[#C3F28B] text-[#173D32] font-bold text-sm hover:bg-[#B1E872] transition-colors block text-center"
-                >
-                  {isAnnual ? 'QUERO O PREMIUM ANUAL' : 'QUERO MEU NUTRIX PREMIUM'}
-                </a>
-                <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 text-xs text-white/90 leading-snug text-center sm:text-left">
-                  🛡️{' '}
-                  <strong className="font-semibold text-[#C3F28B]">
-                    Garantia Geladeira Inteligente de 7 dias
-                  </strong>{' '}
-                  · 100% do seu dinheiro de volta
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-8 pt-6 border-t border-[#E1E8E4] flex flex-wrap items-center justify-center gap-x-3 gap-y-2.5 text-xs sm:text-sm font-medium text-[#455750] text-center">
-            <span className="inline-flex items-center gap-1.5">
-              <DatabaseCheckIcon className="w-4 h-4 text-[#173D32] shrink-0" />
-              <span>Dados nutricionais baseados na Tabela TACO (Unicamp)</span>
-            </span>
-            <span aria-hidden="true" className="hidden sm:inline text-[#9AB0A6]">
-              ·
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <LockIcon className="w-4 h-4 text-[#173D32] shrink-0" />
-              <span>Pagamento seguro via Hotmart</span>
-            </span>
-            <span aria-hidden="true" className="hidden sm:inline text-[#9AB0A6]">
-              ·
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <ShieldCheckIcon className="w-4 h-4 text-[#173D32] shrink-0" />
-              <span>Garantia de 7 dias</span>
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* SEÇÃO 7B — GARANTIA GELADEIRA INTELIGENTE */}
-      <section className="max-w-5xl mx-auto px-5 sm:px-8 pt-12 sm:pt-14 pb-2">
-        <div className="rounded-2xl sm:rounded-3xl bg-[#E7EFEA] border-2 border-[#173D32] p-6 sm:p-8 lg:p-10 shadow-xs">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 sm:gap-6">
-            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[#173D32] text-[#C3F28B] flex items-center justify-center shrink-0">
-              <ShieldCheckIcon className="w-7 h-7 sm:w-8 sm:h-8" />
-            </div>
-            <div className="space-y-2">
-              <h2 className="font-display text-xl sm:text-2xl font-bold text-[#111B17] leading-snug">
-                🛡️ Garantia Geladeira Inteligente — 7 dias
-              </h2>
-              <p className="text-sm sm:text-base text-[#1D2E27] leading-relaxed">
-                Use o NUTRIX por 7 dias. Se você não conseguir preparar pelo menos 3 refeições com
-                o que já tinha em casa, ou simplesmente não gostar, devolvemos 100% do seu
-                dinheiro. Sem perguntas, sem burocracia — é só um clique na Hotmart.
-              </p>
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* SEÇÃO 7C — GARANTIA DE 7 DIAS */}
+      <GuaranteeBannerSection maxWidthClass="max-w-5xl" />
 
       {/* SEÇÃO 8 — PERGUNTAS FREQUENTES */}
       <section id="duvidas" className="max-w-4xl mx-auto px-5 sm:px-8 py-16 lg:py-24">
@@ -864,6 +617,7 @@ export function LandingPage({
                 <button
                   type="button"
                   onClick={() => setOpenFaq(isOpen ? null : idx)}
+                  aria-expanded={isOpen}
                   className="w-full flex items-center justify-between gap-4 text-left py-1"
                 >
                   <span className="font-display text-base sm:text-lg font-semibold text-[#111B17]">
@@ -925,9 +679,7 @@ export function LandingPage({
                 <span>Escolher meu plano</span>
                 <ArrowRightIcon className="w-4 h-4 shrink-0" />
               </button>
-              <span className="text-xs text-white/80 text-center">
-                🛡️ Garantia de 7 dias: não gostou, devolvemos 100% do valor
-              </span>
+              <span className="text-xs text-white/80 text-center">🛡️ {GUARANTEE_TEXT}</span>
             </div>
 
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3 w-full sm:w-auto">
@@ -955,40 +707,8 @@ export function LandingPage({
         </div>
       </section>
 
-      {/* Quiet Footer */}
-      <footer className="bg-[#173D32] border-t border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex items-center justify-center">
-          <div className="flex flex-nowrap items-center justify-center gap-2.5 sm:gap-5 text-[11px] sm:text-xs font-medium text-white/85 whitespace-nowrap">
-            <button
-              type="button"
-              onClick={() => onOpenLegal('termos')}
-              className="hover:text-[#C3F28B] transition-colors"
-            >
-              Termos de Uso
-            </button>
-            <span aria-hidden="true" className="text-white/35">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('privacidade')}
-              className="hover:text-[#C3F28B] transition-colors"
-            >
-              Política de Privacidade (LGPD)
-            </button>
-            <span aria-hidden="true" className="text-white/35">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('contato')}
-              className="hover:text-[#C3F28B] transition-colors"
-            >
-              Contato
-            </button>
-          </div>
-        </div>
-      </footer>
+      {/* Footer unificado */}
+      <LandingFooter onOpenLegal={onOpenLegal} />
     </div>
   );
 }

@@ -10,10 +10,6 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import {
-  getCheckout30DiasUrl,
-  track30DiasInitiateCheckout,
-} from '../config/offers.ts';
-import {
   buildHotmartCheckoutUrl,
   trackPlanCheckoutClick,
   type BillingCycle,
@@ -21,6 +17,14 @@ import {
 } from '../lib/checkoutLinks.ts';
 import { logAnalyticsEvent } from '../lib/nutrixService.ts';
 import type { UserProfile } from '../types/nutrix.ts';
+import {
+  BASIC_PLAN_FEATURES,
+  GUARANTEE_TEXT,
+  LandingFooter,
+  PREMIUM_PLAN_FEATURES,
+  TRUST_LINE_TEXT,
+  WELCOME_BONUS_TEXT,
+} from './LandingSharedSections.tsx';
 import type { LegalTab } from './LegalModal.tsx';
 
 interface PaywallGateProps {
@@ -40,27 +44,6 @@ interface PaywallGateProps {
   onLogout: () => void;
   onOpenLegal: (tab: LegalTab) => void;
 }
-
-const BASIC_FEATURES = [
-  'Perfil alimentar completo com alergias, restrições e orçamento',
-  'Até 30 ingredientes ativos organizados na sua despensa',
-  'Até 12 receitas personalizadas por semana no Chef',
-  'Calorias, proteínas, carboidratos, gorduras e fibras por porção',
-  'Ajuste dinâmico de porções, favoritos e avaliação de receitas',
-  'Lista de compras integrada aos ingredientes faltantes',
-  'Histórico completo das últimas 15 receitas salvas',
-];
-
-const PREMIUM_FEATURES = [
-  'Tudo do plano Básico, com geração ampliada de receitas no Chef',
-  'Reconhecimento de ingredientes por fotografia (geladeira e bancada)',
-  'Despensa ilimitada com alertas inteligentes de validade',
-  'Análise nutricional completa com micronutrientes e histórico ilimitado',
-  'Planejamento alimentar semanal automático (café, almoço, lanche e jantar)',
-  'Lista de compras automática descontando o estoque da despensa',
-  'Calculadora de custo por porção e substituições econômicas inteligentes',
-  'Painel Zero Desperdício e memória adaptativa de preferências',
-];
 
 export function PaywallGate({
   profile,
@@ -82,10 +65,6 @@ export function PaywallGate({
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('monthly');
   const isAnnual = billingCycle === 'annual';
   const resolvedEmail = userEmail || profile.email;
-  const checkout30DiasHref = getCheckout30DiasUrl({
-    email: resolvedEmail,
-    name: profile.displayName,
-  });
 
   const handleCheckoutClick = (plan: CheckoutPlan) => {
     trackPlanCheckoutClick(plan, billingCycle);
@@ -93,18 +72,7 @@ export function PaywallGate({
       userId: profile.uid,
       eventName: 'checkout_started',
       plan: profile.plan,
-      metadata: `provider:hotmart;target:${plan};cycle:${billingCycle};source:paywall_gate`,
-      analyticsConsent: profile.analyticsConsent,
-    });
-  };
-
-  const handle30DiasCheckoutClick = () => {
-    track30DiasInitiateCheckout();
-    void logAnalyticsEvent({
-      userId: profile.uid,
-      eventName: 'checkout_started',
-      plan: profile.plan,
-      metadata: `provider:hotmart;target:30dias;cycle:one_time;source:${expired30Dias ? 'paywall_30dias_expired' : 'paywall_gate'}`,
+      metadata: `provider:hotmart;target:${plan};cycle:${billingCycle};source:${expired30Dias ? 'paywall_30dias_expired' : 'paywall_gate'}`,
       analyticsConsent: profile.analyticsConsent,
     });
   };
@@ -216,7 +184,7 @@ export function PaywallGate({
           </h1>
           <p className="text-sm sm:text-base text-[#455750] leading-relaxed">
             {expired30Dias
-              ? 'Continue organizando suas refeições e economizando no mercado.'
+              ? 'Continue organizando suas refeições e economizando no mercado escolhendo o plano Básico ou Premium.'
               : 'Escolha seu plano abaixo para liberar o Chef NUTRIX, sua despensa inteligente e todas as ferramentas da plataforma.'}
           </p>
         </div>
@@ -252,36 +220,10 @@ export function PaywallGate({
           </button>
         </div>
 
-        {/* FIRST OPTION on normal PaywallGate: NUTRIX 30 Dias (one-time payment) */}
-        {!expired30Dias && (
-          <div className="rounded-2xl bg-[#0F3D2E] text-white border-2 border-[#0F3D2E] p-6 sm:p-8 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="space-y-2.5 max-w-2xl">
-              <p className="text-xs font-semibold text-[#B8E63C]">
-                Entrada rápida · Sem renovação automática · Pix ou cartão
-              </p>
-              <h2 className="font-display text-2xl sm:text-[1.7rem] font-bold text-white leading-snug">
-                NUTRIX 30 Dias — R$&nbsp;19,90 pagamento único
-              </h2>
-              <p className="text-sm text-white/85 leading-relaxed">
-                30 dias de acesso completo ao app NUTRIX, cardápio da semana, receitas com calorias,
-                macros e custo estimado, mais garantia de 7 dias.
-              </p>
-            </div>
-            <div className="shrink-0 w-full md:w-auto">
-              <a
-                href={checkout30DiasHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={handle30DiasCheckoutClick}
-                className="w-full md:w-auto px-6 py-3.5 rounded-xl bg-[#B8E63C] text-[#0F3D2E] font-bold text-sm hover:bg-[#A6D62D] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
-              >
-                <CreditCard className="w-4 h-4 shrink-0" />
-                <span>QUERO MEU CARDÁPIO DE 30 DIAS</span>
-                <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
-              </a>
-            </div>
-          </div>
-        )}
+        {/* Trust line */}
+        <p className="text-xs sm:text-sm font-medium text-[#32433C] text-center">
+          {TRUST_LINE_TEXT}
+        </p>
 
         {/* Billing Cycle Toggle */}
         <div className="flex justify-center pt-1">
@@ -314,7 +256,7 @@ export function PaywallGate({
             >
               <span>Anual</span>
               <span className="px-2 py-0.5 rounded-full bg-[#C3F28B] text-[#173D32] text-[10px] sm:text-[11px] font-bold leading-none">
-                2 meses inclusos
+                pague 10 meses, use 12
               </span>
             </button>
           </div>
@@ -360,8 +302,12 @@ export function PaywallGate({
                 </div>
               )}
 
-              <ul className="mt-6 space-y-2.5 text-sm text-[#1D2E27]">
-                {BASIC_FEATURES.map((feat) => (
+              <div className="mt-5 rounded-xl bg-white border border-[#C5D5CC] px-3.5 py-3 text-xs text-[#173D32] leading-relaxed">
+                {WELCOME_BONUS_TEXT}
+              </div>
+
+              <ul className="mt-5 space-y-2.5 text-sm text-[#1D2E27]">
+                {BASIC_PLAN_FEATURES.map((feat) => (
                   <li key={feat} className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-[#173D32] shrink-0 mt-0.5" />
                     <span>{feat}</span>
@@ -387,8 +333,7 @@ export function PaywallGate({
                 <ExternalLink className="w-3.5 h-3.5 opacity-75 shrink-0" />
               </a>
               <div className="rounded-xl bg-white/80 border border-[#C5D5CC] px-3.5 py-2.5 text-xs text-[#1D2E27] leading-snug text-center sm:text-left">
-                🛡️ <strong className="font-semibold">Garantia Geladeira Inteligente de 7 dias</strong>{' '}
-                · 100% do seu dinheiro de volta
+                🛡️ {GUARANTEE_TEXT}
               </div>
             </div>
           </div>
@@ -427,8 +372,12 @@ export function PaywallGate({
                 </div>
               )}
 
-              <ul className="mt-6 space-y-2.5 text-sm text-white/95">
-                {PREMIUM_FEATURES.map((feat) => (
+              <div className="mt-5 rounded-xl bg-white/10 border border-[#C3F28B]/35 px-3.5 py-3 text-xs text-white/95 leading-relaxed">
+                {WELCOME_BONUS_TEXT}
+              </div>
+
+              <ul className="mt-5 space-y-2.5 text-sm text-white/95">
+                {PREMIUM_PLAN_FEATURES.map((feat) => (
                   <li key={feat} className="flex items-start gap-2.5">
                     <Check className="w-4 h-4 text-[#C3F28B] shrink-0 mt-0.5" />
                     <span>{feat}</span>
@@ -454,84 +403,25 @@ export function PaywallGate({
                 <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
               </a>
               <div className="rounded-xl bg-white/10 border border-white/15 px-3.5 py-2.5 text-xs text-white/90 leading-snug text-center sm:text-left">
-                🛡️{' '}
-                <strong className="font-semibold text-[#C3F28B]">
-                  Garantia Geladeira Inteligente de 7 dias
-                </strong>{' '}
-                · 100% do seu dinheiro de volta
+                🛡️ {GUARANTEE_TEXT}
               </div>
             </div>
           </div>
         </div>
 
-        {/* Below Básico and Premium when 30-day pass expired: renewal option */}
-        {expired30Dias && (
-          <div className="rounded-2xl bg-white border border-[#C5D5CC] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <p className="font-display text-lg font-bold text-[#111B17]">
-                Mais 30 dias · R$&nbsp;19,90 pagamento único
-              </p>
-              <p className="text-xs sm:text-sm text-[#455750]">
-                Prefere renovar por mais 30 dias sem assinatura recorrente? Pix ou cartão.
-              </p>
-            </div>
-            <a
-              href={checkout30DiasHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={handle30DiasCheckoutClick}
-              className="px-5 py-3 rounded-xl bg-[#0F3D2E] text-[#B8E63C] font-bold text-xs sm:text-sm hover:bg-[#0B2E22] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <span>Mais 30 dias · R$&nbsp;19,90</span>
-              <ExternalLink className="w-3.5 h-3.5 opacity-80 shrink-0" />
-            </a>
-          </div>
-        )}
-
         {/* Security Note */}
         <div className="flex items-center justify-center gap-2 text-xs text-[#52635B] text-center pt-2">
           <ShieldCheck className="w-4 h-4 text-[#173D32] shrink-0" />
           <span>
-            Pagamento seguro via Hotmart (Cartão ou Pix) · Garantia de 7 dias com devolução de 100%
-            do valor.
+            {TRUST_LINE_TEXT} · {GUARANTEE_TEXT}
           </span>
         </div>
       </main>
 
-      {/* Quiet Footer */}
-      <footer className="bg-[#173D32] border-t border-white/10 mt-8">
-        <div className="max-w-6xl mx-auto px-4 sm:px-8 py-4 flex items-center justify-center">
-          <div className="flex flex-nowrap items-center justify-center gap-2.5 sm:gap-5 text-[11px] sm:text-xs font-medium text-white/85 whitespace-nowrap">
-            <button
-              type="button"
-              onClick={() => onOpenLegal('termos')}
-              className="hover:text-[#C3F28B] transition-colors"
-            >
-              Termos de Uso
-            </button>
-            <span aria-hidden="true" className="text-white/35">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('privacidade')}
-              className="hover:text-[#C3F28B] transition-colors"
-            >
-              Política de Privacidade (LGPD)
-            </button>
-            <span aria-hidden="true" className="text-white/35">
-              ·
-            </span>
-            <button
-              type="button"
-              onClick={() => onOpenLegal('contato')}
-              className="hover:text-[#C3F28B] transition-colors"
-            >
-              Contato
-            </button>
-          </div>
-        </div>
-      </footer>
+      {/* Footer unificado */}
+      <div className="mt-8">
+        <LandingFooter onOpenLegal={onOpenLegal} />
+      </div>
     </div>
   );
 }
